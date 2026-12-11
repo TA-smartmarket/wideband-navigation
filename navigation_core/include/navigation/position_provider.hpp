@@ -71,6 +71,7 @@ private:
     IByteStream* stream_{nullptr};
     char line_buffer_[kLineBufferSize]{};
     std::size_t line_length_{0};
+    bool discarding_line_{false};
     char expected_trolley_id_[kIdFieldSize]{};
     PositionMeasurement pending_[kPendingCapacity]{};
     int pending_head_{0};

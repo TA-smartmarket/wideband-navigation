@@ -1,5 +1,10 @@
 # Smart Trolley Autonomous Navigation System
 
+Distance-based firmware navigation now uses explicit **PREPARE → ARM → START**.
+See [the distance-navigation guide](docs/DISTANCE_NAVIGATION.md) for shared-C++
+instructions, encoder simulation, map synchronization, configuration and commissioning,
+and [the implementation report](docs/DISTANCE_IMPLEMENTATION_REPORT.md) for current evidence.
+
 **Design and Development of an Autonomous Smart Trolley Navigation System Based on UWB Using the Dijkstra Algorithm for Path Planning**
 
 An indoor smart-market trolley that plans the shortest route through a graph
@@ -150,8 +155,13 @@ Rebuild the shared core explicitly (after changing anything under
 python scripts/build_native_core.py --force
 ```
 
-The build is atomic: it compiles to a temporary name and swaps the file in, so a
-Python process still holding the previous library cannot block it.
+The build compiles to a unique temporary name before replacing the artifact.
+On Windows the binding loads an immutable copy identified by its content hash,
+so an active simulator/dashboard does not lock the build output. Existing
+sessions keep their loaded implementation; create a new session after rebuilding.
+
+See [audit software 24 November 2026](docs/AUDIT_2026-11-24.md) for tested
+evidence, fixes, active bench overrides, and hardware commissioning limits.
 
 ### Install all development dependencies
 
@@ -359,10 +369,10 @@ pio device monitor                   :: serial console at 115200 baud
 pio run --target clean
 ```
 
-Latest compile-tested output: RAM 16.5 % (54 192 / 327 680 bytes), Flash 13.3 %
-(445 925 / 3 342 336 bytes) of the default partition table. The mock build uses
-445 929 bytes. This is not physical
-hardware verification.
+Compile-tested on 9 December 2026: ordinary and mock profiles use 138,944 bytes
+RAM (42.4%) and 988,853 bytes flash (15.1% of 6,553,600). The earlier commissioning
+profile uses 85,356 bytes RAM (26.0%) and 576,565 bytes flash (8.8%). Profile
+feature flags differ; these sizes do not establish physical hardware readiness.
 
 ## 9. Testing with mock UWB data
 
@@ -400,12 +410,12 @@ Configured in [`firmware/include/pin_config.hpp`](firmware/include/pin_config.hp
 
 | Signal | GPIO | Notes |
 |---|---|---|
-| Left TB6600 STEP / DIR / ENABLE | 4 / 5 / 6 | provisional; verify module polarity/logic level |
-| Right TB6600 STEP / DIR / ENABLE | 7 / 15 / 16 | provisional; verify module polarity/logic level |
+| Left TB6600 STEP / DIR / ENABLE | 7 / 15 / 16 | side mapping corrected after reversed-turn report |
+| Right TB6600 STEP / DIR / ENABLE | 4 / 5 / 6 | side mapping corrected after reversed-turn report |
 | Status LED | 2 | optional |
 | UWB UART RX / TX | 43 / 44 | UART1, reserved for real integration |
-| Left AS5600 SDA / SCL | 17 / 18 | I2C controller 0, address 0x36 |
-| Right AS5600 SDA / SCL | 8 / 9 | I2C controller 1, address 0x36 |
+| Left AS5600 SDA / SCL | 8 / 9 | I2C controller 0, address 0x36 |
+| Right AS5600 SDA / SCL | 17 / 18 | I2C controller 1, address 0x36 |
 
 Pins avoid the ESP32-S3 flash/PSRAM (26–32) and native-USB (19/20) pins.
 
@@ -434,7 +444,7 @@ Key navigation parameters:
 | `path.replan_cross_track_error_m` | 0.60 | deviation that triggers a replan |
 | `path.route_deviation_confirm_ms` | 500 | confirmation window before replanning |
 | `path.replan_cooldown_ms` | 1000 | minimum interval between replans |
-| `motion.max_linear_speed_mps` | 0.60 | cruise speed for the commissioned 5-inch wheels |
+| `motion.max_linear_speed_mps` | 0.50 | configured ceiling; physical operating speed is not verified |
 | `motion.rotate_in_place_threshold_deg` | 55 | heading error that switches to spin-in-place |
 | `motion.max_angular_speed_radps` | 2.2 | yaw-rate ceiling; the dominant corner-tracking limit |
 | `motion.heading_deadband_deg` | 5.0 | taper the angular command inside this error (straight-line stability) |
@@ -442,7 +452,7 @@ Key navigation parameters:
 | `path.destination_slowdown_distance_m` | 0.60 | final-approach speed taper |
 | `drive_kind` | `stepper` | `stepper` (TB6600 STEP/DIR) or `pwm_h_bridge` |
 | `stepper.microsteps` | 16 (placeholder) | must match the final TB6600 DIP setting |
-| `robot.wheel_base_m` | 0.32 | distance between the driven wheels |
+| `robot.wheel_base_m` | 0.42 | distance between the driven wheels |
 | `robot.wheel_radius_m` | 0.0635 | 5-inch wheel diameter (0.127 m) |
 | `robot.max_wheel_speed_mps` | 0.70 | wheel speed needed for max cruise + max turn |
 | `control.navigation_rate_hz` | 20 | control loop rate |
@@ -455,8 +465,9 @@ NODE**, enter its actual physical heading in Setup, and send the mission. The
 dashboard first rebases odometry to that node and waits for encoder telemetry
 to confirm the reset. In `encoder_odometry` mode the 3D trolley follows the
 measured odometry pose. In `real_uwb` mode the same pose drives navigation, but
-a fresh UWB fix must agree within 0.50 m; disagreement or sensor loss latches
-E-stop. The UWB fix cannot identify which of two disagreeing sensors is wrong.
+a fresh UWB fix must agree within 0.50 m; disagreement or sensor loss produces
+a protective FAULT_STOP. Operator E-stop remains a separate explicit latch.
+The UWB fix cannot identify which of two disagreeing sensors is wrong.
 See [docs/data_contract.md](docs/data_contract.md) for telemetry and recovery.
 The firmware graph is embedded at build time; after changing graph coordinates
 or edges in the dashboard, rebuild and flash firmware before using a hardware
@@ -591,17 +602,33 @@ python scripts/generate_reference_results.py --check  :: documented results matc
 
 ## 18. Project status
 
-Implemented and verified: navigation core, Dijkstra, waypoint tracking, PID,
+Implemented and software-tested: navigation core, Dijkstra, waypoint tracking, PID,
 differential drive, navigation FSM, replanning, position-loss safety, emergency
 stop, telemetry, console commands, ESP32-S3 firmware, mock and real position
 provider abstraction, desktop simulator, UWB fault simulation, metrics, CSV/JSON
-export, unit tests and integration tests (121 passing), PlatformIO build for both
-firmware environments, and this documentation set.
+export, native unit/integration tests (148 passing), and builds for the ordinary,
+mock, closed-loop-check and commissioning firmware environments. The current
+[full-system audit](docs/FINAL_VALIDATION_REPORT.md) records 18 successful
+encoder-simulation product-route runs and a separate disturbed-clearance failure.
 
-Hardware-dependent (structure complete, needs the real device): motor direction
-and PWM polarity, wheel base/radius calibration, encoder feedback. Only
-`firmware/include/pin_config.hpp` and `config/navigation.json` need editing. 
+Hardware-dependent: independent shaft/encoder verification, driver polarity,
+wheel geometry calibration, actual clearance and repeated floor navigation.
+Existing right-feedback inconsistencies remain unresolved; the recorded milk
+route did not complete. Do not infer hardware readiness from compilation.
 
 Future external integration: the real UWB/EKF provider
 (`RealPositionProvider` in `firmware/include/position_provider.hpp`, already
 wired to UART1) and the Smart Market backend.
+
+
+## Calibration Center (separate operator page)
+
+The main dashboard UI is preserved. Open `http://127.0.0.1:8000/calibration`
+directly after `python dashboard/main.py`. The dedicated page provides shared-C++
+engineering calculations, explicitly labelled ideal simulation, bounded encoder
+hardware tests, geometry read-back/application, PID gains, NVS save and research
+exports. Read [the calibration guide](docs/CALIBRATION_GUIDE.md) before physical use.
+The USB `esp32-s3-commissioning` profile enables encoder feedback, watchdog and
+NVS without private bench overrides. No hardware verification is implied by a build.
+See [current limitations](docs/SAFETY_AND_COMMISSIONING.md) and
+[test evidence](docs/TEST_RESULTS.md); the full master-request scope is not yet complete.

@@ -1,6 +1,7 @@
 #include "navigation/navigation_fsm.hpp"
 
 #include <cmath>
+#include <algorithm>
 
 #include "navigation/dijkstra.hpp"
 #include "navigation/geometry.hpp"
@@ -72,7 +73,20 @@ ConfigValidation NavigationFsm::begin(const Graph* graph, const NavigationConfig
     return validation;
 }
 
+bool NavigationFsm::setGeometry(const TrolleyGeometry& geometry) {
+    NavigationConfig candidate=config_;
+    applyGeometry(candidate,geometry);
+    if(!validateConfig(candidate).valid || state_==NavState::NAVIGATING || state_==NavState::PLANNING || state_==NavState::REPLANNING) return false;
+    config_=candidate;
+    follower_.setConfig(config_);
+    follower_.reset();
+    return true;
+}
+
 void NavigationFsm::reset() {
+    executor_.stop(emergency_stop_);
+    motion_feedback_ = MotionFeedback{};
+    armed_until_ms_ = 0;
     // The emergency stop is intentionally NOT cleared here: resetting the
     // runtime state must never re-enable the motors.  clearEmergencyStop()
     // is the only way out.
@@ -86,6 +100,7 @@ void NavigationFsm::reset() {
     has_position_ = false;
     has_last_accepted_ = false;
     last_accepted_ms_ = 0;
+    last_sample_timestamp_ms_ = 0;
     last_measurement_status_ = MeasurementStatus::NO_DATA;
 
     follower_.reset();
@@ -96,6 +111,18 @@ void NavigationFsm::reset() {
     status_ = NavigationStatus{};
     status_.state = state_;
     zeroMotion();
+}
+
+bool NavigationFsm::setMotionConfig(const MotionConfig& motion, const MotionExecutionConfig& execution) {
+    if (state_==NavState::NAVIGATING || state_==NavState::PLANNING || state_==NavState::REPLANNING) return false;
+    auto candidate=config_; candidate.motion=motion; candidate.execution=execution;
+    if (!validateConfig(candidate).valid) return false;
+    stopNavigation(); config_=candidate;
+    config_.heading_pid.kp=motion.heading_kp;
+    config_.heading_pid.output_min=-motion.max_angular_speed_radps;
+    config_.heading_pid.output_max=motion.max_angular_speed_radps;
+    follower_.setConfig(config_); follower_.reset();
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -126,7 +153,8 @@ bool NavigationFsm::requestDestination(int node_id) {
         state_ == NavState::NAVIGATING || state_ == NavState::POSITION_LOST ||
         state_ == NavState::REPLANNING;
     status_.destination_node = node_id;
-    destination_pending_ = true;
+    held_destination_node_ = -1;
+    destination_pending_ = !config_.execution.enabled;
     stop_requested_ = false;
     error_ = NavigationError::NONE;
     status_.error = NavigationError::NONE;
@@ -134,11 +162,21 @@ bool NavigationFsm::requestDestination(int node_id) {
     deviation_.reset();
     NAV_LOG_INFO(kTag, "destination set: node=%d", node_id);
 
-    if (was_navigating) {
+    if (was_navigating && !config_.execution.enabled) {
         // Changing the destination mid-route must invalidate the current plan
         // immediately; otherwise the trolley would keep driving the old route.
         replan_requested_ = true;
     } else {
+        executor_.stop();
+        zeroMotion();
+        if(config_.execution.enabled) {
+            status_.execution_state="READY";
+            status_.execution_error="none";
+            status_.route_progress_m=status_.progress_percent=0;
+            status_.planned_distance_m=status_.remaining_distance_m=0;
+            status_.segment_target_m=status_.segment_progress_m=status_.segment_remaining_m=0;
+            status_.route_length=0; status_.current_node=status_.next_node=-1;
+        }
         replan_requested_ = false;
         transitionTo(NavState::IDLE, monotonicMillis());
     }
@@ -161,10 +199,37 @@ bool NavigationFsm::startNavigation() {
         status_.error = error_;
         return false;
     }
-    return requestDestination(node_id);
+    if (config_.execution.enabled && !status_.armed) return false;
+    if (!requestDestination(node_id)) return false;
+    destination_pending_ = true;
+    status_.armed = false;
+    armed_until_ms_ = 0;
+    return true;
+}
+
+bool NavigationFsm::armNavigation(uint64_t now) {
+    if (!config_.execution.enabled || emergency_stop_ || state_ == NavState::NAVIGATING ||
+        !positionIsFresh(now) || !motion_feedback_.valid || !motion_feedback_.pose_initialized || now < motion_feedback_.timestamp_ms ||
+        now-motion_feedback_.timestamp_ms > std::min(config_.encoder_left.stale_timeout_ms,config_.encoder_right.stale_timeout_ms) ||
+        std::fabs(motion_feedback_.linear_mps) > config_.execution.settled_linear_mps ||
+        std::fabs(motion_feedback_.angular_radps) > config_.execution.settled_angular_radps) return false;
+    status_.armed = true;
+    armed_until_ms_ = now + 5000;
+    return true;
+}
+
+void NavigationFsm::pauseNavigation() {
+    executor_.pause();
+    zeroMotion();
+}
+
+bool NavigationFsm::resumeNavigation(uint64_t now) {
+    return !emergency_stop_ && positionIsFresh(now) && executor_.resume(now);
 }
 
 void NavigationFsm::cancelNavigation() {
+    executor_.stop();
+    status_.armed = false;
     destination_pending_ = false;
     held_destination_node_ = -1;
     status_.destination_node = -1;
@@ -180,6 +245,9 @@ void NavigationFsm::cancelNavigation() {
 }
 
 void NavigationFsm::stopNavigation() {
+    executor_.stop();
+    status_.armed = false;
+    destination_pending_ = false;
     stop_requested_ = true;
     zeroMotion();
     waypoints_.reset();
@@ -191,6 +259,8 @@ void NavigationFsm::stopNavigation() {
 }
 
 void NavigationFsm::emergencyStop() {
+    executor_.stop(true);
+    status_.armed = false;
     emergency_stop_ = true;
     // Remember what we were doing so the operator can resume explicitly.
     if (status_.destination_node >= 0) {
@@ -206,6 +276,7 @@ void NavigationFsm::clearEmergencyStop() {
         return;
     }
     emergency_stop_ = false;
+    executor_.stop();
     NAV_LOG_WARN(kTag, "emergency stop cleared: awaiting explicit start before moving");
     // Never resume motion here.  The route was invalidated; the FSM walks back
     // through IDLE -> WAITING_FOR_POSITION -> READY -> PLANNING once the
@@ -232,6 +303,7 @@ bool NavigationFsm::setHeadingPidGains(float kp, float ki, float kd) {
     config_.heading_pid.ki = ki;
     config_.heading_pid.kd = kd;
     config_.motion.heading_kp = kp;
+    executor_.setHeadingPidGains(kp,ki,kd);
     return true;
 }
 
@@ -241,9 +313,13 @@ bool NavigationFsm::setHeadingPidGains(float kp, float ki, float kd) {
 
 MeasurementStatus NavigationFsm::submitPosition(const PositionMeasurement& measurement,
                                                 uint64_t now_ms) {
-    const MeasurementValidation validation =
+    MeasurementValidation validation =
         validateMeasurement(measurement, config_.position, config_.map_width_m,
                             config_.map_height_m, now_ms);
+    if (validation.accepted && measurement.timestamp_ms <= last_sample_timestamp_ms_) {
+        validation.accepted = false;
+        validation.status = MeasurementStatus::STALE_TIMESTAMP;
+    }
     last_measurement_status_ = validation.status;
 
     if (!validation.accepted) {
@@ -259,12 +335,15 @@ MeasurementStatus NavigationFsm::submitPosition(const PositionMeasurement& measu
     const Position2D previous = filtered_position_;
     filtered_position_ = filter_.apply(measurement.position);
     has_position_ = true;
-    last_accepted_ms_ = now_ms;
+    last_sample_timestamp_ms_ = measurement.timestamp_ms;
+    last_accepted_ms_ = measurement.timestamp_ms;
     status_.position_quality = measurement.quality;
     if (measurement.heading_valid) {
         follower_.setMeasuredHeading(measurement.heading_rad);
         status_.heading_rad = normalizeAngle(measurement.heading_rad);
         status_.heading_valid = true;
+    } else {
+        follower_.clearMeasuredHeading();
     }
 
     // Accumulate the actually travelled distance while navigating; the ground
@@ -277,6 +356,8 @@ MeasurementStatus NavigationFsm::submitPosition(const PositionMeasurement& measu
 }
 
 void NavigationFsm::notifyPositionStreamLost() {
+    // An explicit source change can select a different monotonic clock stream.
+    last_sample_timestamp_ms_ = 0;
     has_position_ = false;
     status_.position_fresh = false;
     status_.position_valid = false;
@@ -291,7 +372,7 @@ bool NavigationFsm::positionIsFresh(uint64_t now_ms) const {
         return false;
     }
     if (now_ms < last_accepted_ms_) {
-        return true;  // clock went backwards: treat as fresh rather than stalling
+        return false;
     }
     return (now_ms - last_accepted_ms_) <= config_.position.timeout_ms;
 }
@@ -451,6 +532,15 @@ bool NavigationFsm::planRoute(uint64_t now_ms, bool is_replan) {
         return false;
     }
 
+    if (config_.execution.enabled &&
+        (!executor_.plan(*graph_, path, motion_feedback_.heading_rad, config_, motion_scene_, &motion_feedback_.position) ||
+         !executor_.start(motion_feedback_, now_ms))) {
+        setError(NavigationError::NOT_READY, now_ms);
+        transitionTo(NavState::ERROR, now_ms);
+        return false;
+    }
+    ++status_.route_id;
+
     Waypoint route[kMaxRouteNodes];
     int count = pathToWaypoints(*graph_, path, route, kMaxRouteNodes);
     if (count <= 0) {
@@ -532,6 +622,10 @@ bool NavigationFsm::planRoute(uint64_t now_ms, bool is_replan) {
 // ---------------------------------------------------------------------------
 
 void NavigationFsm::update(uint64_t now_ms) {
+    if (now_ms >= armed_until_ms_) status_.armed = false;
+    status_.execution_state = toString(executor_.state());
+    if(config_.execution.enabled && !motion_feedback_.pose_initialized && !emergency_stop_)
+        status_.execution_state=toString(MotionState::INITIALIZING);
     // Measured elapsed time since the previous control cycle.  The control loop
     // must never assume it runs at exactly navigation_rate_hz: the simulator
     // steps the plant faster than the navigation rate, and a scheduler glitch
@@ -640,6 +734,49 @@ void NavigationFsm::step(uint64_t now_ms, bool fresh, float dt_s) {
                              config_.position.timeout_ms);
                 zeroMotion();
                 transitionTo(NavState::POSITION_LOST, now_ms);
+                break;
+            }
+
+            if (config_.execution.enabled) {
+                const Twist twist = executor_.update(motion_feedback_, now_ms, dt_s);
+                status_.execution_state = toString(executor_.state());
+                status_.execution_error = executor_.fault();
+                if (executor_.state() == MotionState::FAULT) {
+                    setError(NavigationError::NOT_READY, now_ms);
+                    transitionTo(NavState::ERROR, now_ms);
+                    break;
+                }
+                status_.motor = twistToMotorCommand(twist, config_.drive);
+                status_.linear_velocity_mps = twist.linear_mps;
+                status_.angular_velocity_radps = twist.angular_radps;
+                status_.rotate_in_place = executor_.state() == MotionState::ROTATING;
+                status_.heading_rad = motion_feedback_.heading_rad;
+                status_.heading_valid = true;
+                status_.segment_index = executor_.segmentIndex();
+                status_.segment_progress_m = executor_.segmentProgress();
+                status_.route_progress_m = executor_.progress();
+                status_.planned_distance_m = executor_.totalDistance();
+                status_.remaining_distance_m = executor_.remaining();
+                status_.cross_track_error_m = executor_.crossTrack();
+                status_.progress_percent = status_.planned_distance_m > 0 ?
+                    clampf(100*status_.route_progress_m/status_.planned_distance_m, 0, 100) : 100;
+                status_.elapsed_ms = executor_.elapsedMs(now_ms);
+                if (const auto* s = executor_.segment()) {
+                    status_.current_node = s->from; status_.next_node = s->to;
+                    status_.active_waypoint_node = s->to;
+                    status_.waypoint_index = executor_.segmentIndex();
+                    status_.segment_target_m = s->distance_m;
+                    status_.segment_remaining_m = std::max(0.0f, s->distance_m-executor_.segmentProgress());
+                    status_.target_bearing_rad = s->heading_rad;
+                    status_.heading_error_rad = normalizeAngle(s->heading_rad-motion_feedback_.heading_rad);
+                    status_.distance_to_waypoint_m = euclideanDistance(motion_feedback_.position, s->target);
+                }
+                if (executor_.state() == MotionState::ARRIVED) {
+                    status_.segment_remaining_m = 0;
+                    status_.segment_progress_m = status_.segment_target_m;
+                    status_.current_node = status_.destination_node; status_.next_node = -1;
+                    transitionTo(NavState::ARRIVED, now_ms);
+                }
                 break;
             }
 

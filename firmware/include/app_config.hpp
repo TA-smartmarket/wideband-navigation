@@ -10,7 +10,7 @@
 // Optional per-machine credentials and broker address.  This file is ignored
 // by Git; copy local_secrets.example.hpp to local_secrets.hpp before a local
 // MQTT build.
-#if __has_include("local_secrets.hpp")
+#if !defined(NAVIGATION_IGNORE_LOCAL_SECRETS) && __has_include("local_secrets.hpp")
 #include "local_secrets.hpp"
 #endif
 
@@ -102,11 +102,7 @@
 #define NAVIGATION_ENABLE_WHEEL_CLOSED_LOOP 1
 #endif
 
-/// Maximum accepted gap between encoder odometry and a fresh UWB fix.
-/// Calibrate against measured UWB noise and wheel slip on the actual trolley.
-#ifndef NAVIGATION_MAX_UWB_ODOMETRY_GAP_M
-#define NAVIGATION_MAX_UWB_ODOMETRY_GAP_M 0.50f
-#endif
+// UWB correction and disagreement limits live in navigation.json -> execution.
 
 /// Allows a diagnostic build to isolate NVS/Preferences from network startup.
 #ifndef NAVIGATION_ENABLE_PERSISTED_CONFIG
@@ -133,7 +129,7 @@
 #define NAVIGATION_ENABLE_MOTOR_OUTPUT 1
 #endif
 
-/// Publish a telemetry line every NAVIGATION_TELEMETRY_PERIOD_MS.
+/// Publish telemetry every TELEMETRY_PERIOD_MS.
 #ifndef NAVIGATION_ENABLE_TELEMETRY
 #define NAVIGATION_ENABLE_TELEMETRY 1
 #endif
@@ -153,7 +149,7 @@
 /// config/navigation.json; the control loop measures the real dt anyway.
 constexpr uint32_t NAVIGATION_PERIOD_MS = 50;   // 20 Hz
 constexpr uint32_t WHEEL_CONTROL_PERIOD_MS = 10;  // 100 Hz
-constexpr uint32_t TELEMETRY_PERIOD_MS = 200;   // 5 Hz
+constexpr uint32_t TELEMETRY_PERIOD_MS = 500;   // 2 Hz; leave UART bandwidth for commands/logs
 constexpr uint32_t POSITION_PERIOD_MS = 20;     // 50 Hz poll of the RX queue
 
 /// Core pinning (ESP32-S3 is dual core).  Core 1 runs the time-critical
@@ -169,11 +165,11 @@ constexpr uint32_t COMMUNICATION_TASK_STACK = 4096;
 // stack on the physical ESP32-S3 (TaskCommands stack-canary reset). Keep the
 // command parser on its own measured budget instead of sharing the lightweight
 // position-task allocation.
-constexpr uint32_t COMMAND_TASK_STACK = 8192;
+constexpr uint32_t COMMAND_TASK_STACK = 12288;
 constexpr uint32_t TELEMETRY_TASK_STACK = 6144;
 /// MQTT packet assembly deliberately lives outside the command parser task;
 /// its bounded receive/publish buffers require a larger I/O stack.
-constexpr uint32_t MQTT_TASK_STACK = 8192;
+constexpr uint32_t MQTT_TASK_STACK = 12288;
 
 constexpr UBaseType_t NAVIGATION_TASK_PRIORITY = 5;   // highest: control loop
 constexpr UBaseType_t WHEEL_CONTROL_TASK_PRIORITY = 6;
@@ -191,14 +187,14 @@ constexpr uint32_t NAVIGATION_WATCHDOG_TIMEOUT_S = 5;
 constexpr uint32_t POSITION_QUEUE_LENGTH = 8;
 
 /// Serial line buffer for incoming JSON / commands (bounded, no reallocation).
-constexpr uint32_t SERIAL_LINE_BUFFER = 320;
+constexpr uint32_t SERIAL_LINE_BUFFER = 1536;
 
 /// Manual motion commands are valid only while the dashboard continues sending
 /// its heartbeat.  USB loss therefore stops a manually driven trolley.
 constexpr uint32_t MANUAL_COMMAND_TIMEOUT_MS = 350;
 
 /// Telemetry output buffer (single line of JSON).
-constexpr uint32_t TELEMETRY_BUFFER = 1200;
+constexpr uint32_t TELEMETRY_BUFFER = 4096;
 
 // ---------------------------------------------------------------------------
 // Identity

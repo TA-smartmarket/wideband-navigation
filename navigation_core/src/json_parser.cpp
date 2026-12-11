@@ -1,6 +1,8 @@
 #include "navigation/json_parser.hpp"
 
 #include <cmath>
+#include <cerrno>
+#include <climits>
 #include <cstdlib>
 #include <cstring>
 
@@ -43,6 +45,11 @@ bool unescapeString(const char* begin, const char* end, char* out, std::size_t o
                         return false;
                     }
                     char digits[5] = {cursor[1], cursor[2], cursor[3], cursor[4], '\0'};
+                    for (int i = 0; i < 4; ++i) {
+                        const char digit = digits[i];
+                        if (!((digit >= '0' && digit <= '9') || (digit >= 'a' && digit <= 'f') ||
+                              (digit >= 'A' && digit <= 'F'))) return false;
+                    }
                     const unsigned long code = std::strtoul(digits, nullptr, 16);
                     c = (code < 0x80) ? static_cast<char>(code) : '?';
                     cursor += 4;
@@ -52,6 +59,7 @@ bool unescapeString(const char* begin, const char* end, char* out, std::size_t o
                     return false;
             }
         }
+        if (c == '\0' || (out != nullptr && written + 1 >= out_size)) return false;
         if (out != nullptr && written + 1 < out_size) {
             out[written] = c;
         }
@@ -379,15 +387,13 @@ float JsonValue::asFloat(float fallback) const {
         return fallback;
     }
     char buffer[32];
-    const std::size_t length =
-        static_cast<std::size_t>(end_ - begin_) < sizeof(buffer) - 1
-            ? static_cast<std::size_t>(end_ - begin_)
-            : sizeof(buffer) - 1;
+    const std::size_t length = static_cast<std::size_t>(end_ - begin_);
+    if (length >= sizeof(buffer)) return fallback;
     std::memcpy(buffer, begin_, length);
     buffer[length] = '\0';
     char* parse_end = nullptr;
     const double parsed = std::strtod(buffer, &parse_end);
-    if (parse_end == buffer) {
+    if (parse_end != buffer + length) {
         return fallback;
     }
     if (parsed != parsed || parsed > 3.0e38 || parsed < -3.0e38) {
@@ -400,7 +406,15 @@ int JsonValue::asInt(int fallback) const {
     if (type_ != Type::NUMBER) {
         return fallback;
     }
-    const float value = asFloat(static_cast<float>(fallback));
+    char buffer[32];
+    const std::size_t length = static_cast<std::size_t>(end_ - begin_);
+    if (length >= sizeof(buffer)) return fallback;
+    std::memcpy(buffer, begin_, length);
+    buffer[length] = '\0';
+    char* parse_end = nullptr;
+    const double value = std::strtod(buffer, &parse_end);
+    if (parse_end != buffer + length || !std::isfinite(value) ||
+        value < INT_MIN || value > INT_MAX || std::trunc(value) != value) return fallback;
     return static_cast<int>(value);
 }
 
@@ -409,18 +423,17 @@ uint64_t JsonValue::asUint64(uint64_t fallback) const {
         return fallback;
     }
     char buffer[32];
-    const std::size_t length =
-        static_cast<std::size_t>(end_ - begin_) < sizeof(buffer) - 1
-            ? static_cast<std::size_t>(end_ - begin_)
-            : sizeof(buffer) - 1;
+    const std::size_t length = static_cast<std::size_t>(end_ - begin_);
+    if (length >= sizeof(buffer)) return fallback;
     std::memcpy(buffer, begin_, length);
     buffer[length] = '\0';
     if (buffer[0] == '-') {
         return fallback;  // negative timestamps are invalid
     }
     char* parse_end = nullptr;
+    errno = 0;
     const unsigned long long parsed = std::strtoull(buffer, &parse_end, 10);
-    if (parse_end == buffer) {
+    if (parse_end != buffer + length || errno == ERANGE) {
         return fallback;
     }
     return static_cast<uint64_t>(parsed);

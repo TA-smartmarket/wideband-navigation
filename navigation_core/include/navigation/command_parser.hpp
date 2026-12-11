@@ -36,6 +36,8 @@ enum class CommandKind {
     ZERO_POSITION,
     STEPPER_STATUS,
     RESUME,
+    ARM,
+    PAUSE,
     UNKNOWN,
 };
 

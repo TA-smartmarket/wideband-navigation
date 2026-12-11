@@ -155,6 +155,23 @@ def open_port(port: str, baud: int):
         raise SystemExit(f"cannot open {port}: {exc}") from None
 
 
+def read_device_clock(port, timeout_s: float = 8.0) -> tuple[int, float]:
+    """Anchor mock timestamps to ESP32 uptime, not the PC/script startup time."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        line = port.readline()
+        try:
+            packet = json.loads(line)
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if not isinstance(packet, dict) or packet.get("type") != "telemetry":
+            continue
+        timestamp = packet.get("timestamp_ms")
+        if type(timestamp) is int and timestamp > 0:
+            return timestamp, time.monotonic()
+    raise RuntimeError("no ESP32 telemetry clock received; mock position output was not started")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -230,10 +247,16 @@ def main(argv: list[str] | None = None) -> int:
                   f"{implied_speed:.2f} m/s; adjust --spacing or --rate to change it")
 
     port = None
+    device_clock = None
     if not args.dry_run:
         if not args.port:
             raise SystemExit("--port is required unless --dry-run is used")
         port = open_port(args.port, args.baud)
+        try:
+            device_clock = read_device_clock(port)
+        except RuntimeError as exc:
+            port.close()
+            raise SystemExit(str(exc)) from exc
         if not args.quiet:
             print(f"opened {args.port} @ {args.baud} baud")
         if args.command:
@@ -287,7 +310,8 @@ def main(argv: list[str] | None = None) -> int:
                     valid = False
                     invalid += 1
 
-                timestamp_ms = int(elapsed * 1000.0)
+                timestamp_ms = (device_clock[0] + int((now - device_clock[1]) * 1000.0)
+                                if device_clock else max(1, int(elapsed * 1000.0)))
                 line = make_line(x_m, y_m, quality, valid, timestamp_ms)
                 if port is not None:
                     port.write((line + "\n").encode("ascii"))

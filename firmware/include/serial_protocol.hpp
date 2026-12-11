@@ -7,6 +7,8 @@
 #pragma once
 
 #include <cstddef>
+#include "navigation/calibration.hpp"
+#include "navigation/navigation_config.hpp"
 
 namespace firmware {
 
@@ -14,12 +16,17 @@ constexpr unsigned kDashboardProtocolVersion = 1;
 
 enum class DashboardCommandKind {
     NONE,
+    MOTION_CONFIGURE,
+    GEOMETRY_REPLACE,
+    GEOMETRY_SET,
+    CALIBRATION_ARM, CALIBRATION_MOVE, CALIBRATION_HEARTBEAT,
     HELLO,
     MANUAL,
     ESTOP,
     RESET_ESTOP,
     NAVIGATION_STOP,
     NAVIGATION_DESTINATION,
+    NAVIGATION_ARM, NAVIGATION_START, NAVIGATION_PAUSE, NAVIGATION_RESUME, NAVIGATION_CANCEL,
     CONFIG_GET,
     CONFIG_SAVE,
     CONFIG_DEFAULTS,
@@ -30,7 +37,15 @@ enum class DashboardCommandKind {
 };
 
 struct DashboardCommand {
+    nav::MotionConfig motion{};
+    nav::MotionExecutionConfig execution{};
+    uint32_t boot_id{0};
+    uint32_t map_signature{0};
+    uint64_t command_id{0}, timestamp_ms{0};
     DashboardCommandKind kind{DashboardCommandKind::NONE};
+    nav::TrolleyGeometry geometry{};
+    float left_diameter_m{.127f}, right_diameter_m{.127f}, effective_track_m{.42f};
+    float calibration_left_m{0}, calibration_right_m{0}, calibration_speed_mps{0.05f};
     float linear_mps{0.0f};
     float angular_radps{0.0f};
     int node_id{-1};

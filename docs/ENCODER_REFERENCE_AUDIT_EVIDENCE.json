@@ -1,0 +1,33 @@
+{
+  "date_local": "2026-12-09",
+  "reference_sha256": "ef4d9c05368d5d714b0a233e4041e1cc39f7ac27077a3b15a20011ee86d0c890",
+  "branch": "audit/full-system-2026-12-09",
+  "dirty_working_tree": true,
+  "source_sha256": {
+    "firmware/include/as5600_encoder.hpp": "5e1b71f138fbeb777baed506016f57ce4a7c0d00b49f1de34f8dc3de9bbf5053",
+    "firmware/src/as5600_encoder.cpp": "569f699c28fcf8394d3bb87e6e3403ca8a6a77931bd854d424641113039084fb",
+    "firmware/include/wheel_control.hpp": "29e70481f86da13fefa87b1b34492daedc1822b77678ca1c72909c7e039b98a8",
+    "firmware/src/wheel_control.cpp": "017ae732759467324425a9f02643cbd95c8356c204ea2494fee364f93a06866a",
+    "firmware/src/telemetry.cpp": "d3156ec5971a3e5bb8941cfb76d841a3528d67d0b7b23e17236642c90be73556",
+    "navigation_core/include/navigation/wheel_encoder.hpp": "3807a666f7cfb09e6a877dad5fe4f6c2687d20eb87be09df895a26a9b4e53a0a",
+    "navigation_core/src/wheel_encoder.cpp": "50b673d29e4158ed65e02689f3c7af37f83e59c8f16e868044fe3a2f0cc40898",
+    "tests/test_encoder_odometry/test_main.cpp": "73b16b305457482257c9de298d4dac7b6198633e72c2fc0857c1b0abd1957cb4",
+    "scripts/test_as5600_driver.py": "267901ff17928330ab866a41c6ec3d58c7d25dc1e27985ff78fca8327ba2a069"
+  },
+  "native_passed": 148,
+  "dashboard_passed": 50,
+  "simulator_test_methods_passed": 5,
+  "host_as5600": "PASS",
+  "host_manual": "PASS (synthetic plant)",
+  "firmware_builds": {
+    "esp32-s3-devkitc-1": "PASS",
+    "esp32-s3-devkitc-1-mock": "PASS"
+  },
+  "image_sha256": {
+    "esp32-s3-devkitc-1": "e0c064d677f460caabf6280039e1cc4f17672df3fb37f603eee1f5b372e7462b",
+    "esp32-s3-devkitc-1-mock": "113fbfb4c0719a8dc1d20e4d575c4a768eedd06becc2646bc3afc5d21f177fcc"
+  },
+  "uploaded_in_this_reference_audit": false,
+  "new_motor_movement_in_this_reference_audit": false,
+  "healthy_left_raw_reversal_root_cause": "NOT VERIFIED"
+}

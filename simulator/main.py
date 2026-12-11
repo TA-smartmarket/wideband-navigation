@@ -44,6 +44,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description="Smart Trolley autonomous navigation simulator (UWB + Dijkstra).",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
+    parser.add_argument("--encoder", action="store_true", help="execute measured-distance instructions using simulated AS5600 samples")
     parser.add_argument("--scenario", type=int, default=1,
                         help="scenario index (default: 1); --list shows all")
     parser.add_argument("--all", action="store_true",
@@ -93,7 +94,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="source the map dimensions from GET /api/v1/navigation/map")
     parser.add_argument("--scene-from-server", action="store_true",
                         help="source the static obstacle scene from GET /api/v1/navigation/scene")
-    return parser.parse_args(argv)
+    args=parser.parse_args(argv)
+    if args.encoder and (not args.headless or args.all):
+        parser.error("--encoder requires --headless and a single scenario; run UWB fault sweeps without --encoder")
+    return args
 
 
 def resolve_destination(engine, value: str) -> int | None:
@@ -230,10 +234,16 @@ def run_headless(args: argparse.Namespace) -> int:
     scene_json_override = fetch_scene_json(args)
     try:
         for scenario in scenarios:
+            if args.encoder:
+                market = load_market_map(config.map_path,config.graph_path)
+                start = next((n for n in market.nodes.values() if n.type=="entry"),next(iter(market.nodes.values())))
+                scenario.start_x_m,scenario.start_y_m = args.start_at or (start.x_m,start.y_m)
+                scenario.timeout_s=max(scenario.timeout_s,600)
             engine = SimulationEngine(scenario, config,
                                       position_source=position_source,
                                       map_dims_override=map_dims_override,
-                                      scene_json_override=scene_json_override)
+                                      scene_json_override=scene_json_override,
+                                      encoder_navigation=args.encoder)
             try:
                 if not args.all:
                     # Overrides are for a single targeted run; a full sweep keeps each
@@ -317,7 +327,8 @@ def run_interactive(args: argparse.Namespace) -> int:
     engine = SimulationEngine(scenario, config,
                               position_source=position_source,
                               map_dims_override=map_dims_override,
-                              scene_json_override=scene_json_override)
+                              scene_json_override=scene_json_override,
+                              encoder_navigation=args.encoder)
     if not apply_destination_overrides(engine, args):
         engine.close()
         return 2

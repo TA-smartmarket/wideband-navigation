@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <new>
+#include <sstream>
 
 #include "navigation/config_loader.hpp"
 #include "navigation/dijkstra.hpp"
@@ -27,6 +28,11 @@ struct NavSession {
     nav::NavigationFsm fsm;
     uint64_t last_accepted_ms{0};
     bool has_accepted{false};
+    nav::WheelEncoderTracker left_encoder{}, right_encoder{};
+    nav::DifferentialOdometry odometry{};
+    uint64_t encoder_timestamp_us{0};
+    nav::SceneObstacles scene{};
+    bool has_scene{false};
 };
 
 char g_last_error[NAV_MAX_ERROR_LEN] = {};
@@ -103,6 +109,11 @@ nav_handle nav_create_with_scene(const char* graph_json, const char* config_json
         }
     }
     session->config = config;
+    session->left_encoder.configure(config.encoder_left);
+    session->right_encoder.configure(config.encoder_right);
+    session->odometry.configure(config.odometry);
+    session->odometry.reset(config.initial_pose,0,0);
+
 
     int blocked_edges = 0;
     if (!applyScene(session->base_graph, scene_json, obstacle_clearance_m, config.map_width_m, config.map_height_m,
@@ -112,7 +123,15 @@ nav_handle nav_create_with_scene(const char* graph_json, const char* config_json
         return nullptr;
     }
 
+    if (config.execution.enabled && scene_json) {
+        session->has_scene=nav::loadSceneObstacles(scene_json,session->scene,error,sizeof(error));
+        if (!session->has_scene || nav::filterGraphForTrolley(session->base_graph,session->scene,config.geometry,
+                std::max(config.execution.clearance_m,static_cast<float>(obstacle_clearance_m)),session->graph)<0) {
+            setLastError("invalid trolley footprint scene"); delete session; return nullptr;
+        }
+    }
     const nav::ConfigValidation validation = session->fsm.begin(&session->graph, config);
+    session->fsm.setMotionScene(session->has_scene?&session->scene:nullptr);
     if (!validation.valid) {
         setLastError(validation.message);
         delete session;
@@ -143,6 +162,134 @@ int nav_start(nav_handle handle) {
         return 0;
     }
     return session->fsm.startNavigation() ? 1 : 0;
+}
+
+int nav_arm(nav_handle h, uint64_t now) { return h && asSession(h)->fsm.armNavigation(now); }
+int nav_submit_encoders(nav_handle h, int left, int right, uint64_t timestamp) {
+    if (!h) return 0;
+    auto& s=*asSession(h);
+    const bool l=left>=0 && left<s.config.encoder_left.counts_per_revolution && s.left_encoder.update(left,timestamp);
+    const bool r=right>=0 && right<s.config.encoder_right.counts_per_revolution && s.right_encoder.update(right,timestamp);
+    bool valid=l && r;
+    if (valid && s.encoder_timestamp_us)
+        valid=s.odometry.update(s.left_encoder.sample().wheel_revolutions,s.right_encoder.sample().wheel_revolutions,
+            static_cast<float>(timestamp-s.encoder_timestamp_us)*1e-6f);
+    s.encoder_timestamp_us=timestamp;
+    const auto& o=s.odometry.state();
+    nav_submit_motion_feedback(h,
+        s.left_encoder.sample().wheel_revolutions*nav::kPi*s.config.geometry.left_effective_diameter_m,
+        s.right_encoder.sample().wheel_revolutions*nav::kPi*s.config.geometry.right_effective_diameter_m,
+        o.pose.x_m,o.pose.y_m,o.pose.heading_rad,o.linear_velocity_mps,o.angular_velocity_radps,timestamp/1000,valid);
+    return valid;
+}
+void nav_pause(nav_handle h) { if (h) asSession(h)->fsm.pauseNavigation(); }
+int nav_resume(nav_handle h, uint64_t now) { return h && asSession(h)->fsm.resumeNavigation(now); }
+void nav_submit_motion_feedback(nav_handle h, double left, double right, double x, double y,
+    double heading, double v, double omega, uint64_t timestamp, int valid) {
+    if (!h) return;
+    nav::MotionFeedback f;
+    f.left_m=left; f.right_m=right; f.position={static_cast<float>(x),static_cast<float>(y)};
+    f.heading_rad=heading; f.linear_mps=v; f.angular_radps=omega;
+    f.timestamp_ms=timestamp; f.valid=valid != 0;
+    f.pose_initialized=true; // simulation's explicit initial pose is supplied in session config
+    asSession(h)->fsm.submitMotionFeedback(f);
+    nav::PositionMeasurement m;
+    m.position=f.position; m.heading_rad=f.heading_rad; m.heading_valid=true;
+    m.timestamp_ms=timestamp; m.quality=1; m.valid=f.valid;
+    auto& session=*asSession(h);
+    if(session.fsm.submitPosition(m,timestamp)==nav::MeasurementStatus::OK) {
+        session.has_accepted=true; session.last_accepted_ms=timestamp;
+    }
+}
+
+int nav_motion_plan(nav_handle h, int start, int destination, double heading, char* out, int size) {
+    return nav_motion_plan_from_pose(h,start,destination,heading,NAN,NAN,out,size);
+}
+
+int nav_set_cruise_speed(nav_handle h,double speed) {
+    if(!h || !std::isfinite(speed)) return 0;
+    auto& session=*asSession(h);
+    auto execution=session.config.execution;
+    execution.commissioning_speed_mps=speed;
+    if(!session.fsm.setMotionConfig(session.config.motion,execution)) return 0;
+    session.config.execution=execution;
+    return 1;
+}
+
+int nav_motion_plan_from_pose(nav_handle h, int start, int destination, double heading,
+                              double x, double y, char* out, int size) {
+    if (!h || !out || size<2 || !std::isfinite(heading)) return 0;
+    out[0]=0;
+    auto& session=*asSession(h);
+    const auto path=nav::dijkstra(session.graph,start,destination);
+    nav::MotionExecutor planner;
+    nav::Position2D entry{static_cast<float>(x),static_cast<float>(y)};
+    const bool has_entry=!(std::isnan(x) && std::isnan(y));
+    if (!planner.plan(session.graph,path,heading,session.config,session.has_scene?&session.scene:nullptr,
+                      has_entry?&entry:nullptr)) return 0;
+    const auto& c=session.config;
+    const double speed=std::min(c.motion.max_linear_speed_mps,c.execution.commissioning_speed_mps);
+    const double angular_limit=std::min(static_cast<double>(c.motion.max_angular_speed_radps),
+        2*speed/c.drive.wheel_base_m);
+    double mission_s=0;
+    std::ostringstream json;
+    json.precision(9);
+    json << "{\"start\":" << start << ",\"destination\":" << destination << ",\"nodes\":[";
+    for (int i=0;i<path.node_count;++i) json << (i?",":"") << path.node_ids[i];
+    json << "],\"distance_m\":" << planner.totalDistance() << ",\"estimated_translation_time_s\":"
+         << planner.totalDistance()/speed << ",\"segments\":[";
+    for (int i=0;i<planner.segmentCount();++i) {
+        const auto& s=planner.segmentAt(i);
+        nav::MotionProfile translation, rotation;
+        nav::motionProfile(s.distance_m,speed,c.motion.max_linear_accel_mps2,c.execution.max_deceleration_mps2,translation);
+        nav::motionProfile(std::fabs(s.rotation_rad),angular_limit,
+            c.motion.max_angular_accel_radps2,c.motion.max_angular_accel_radps2,rotation);
+        mission_s += translation.duration_s+rotation.duration_s+2*c.execution.settling_ms/1000.0;
+        json << (i?",":"") << "{\"from\":" << s.from << ",\"to\":" << s.to
+             << ",\"from_x_m\":" << s.origin.x_m << ",\"from_y_m\":" << s.origin.y_m
+             << ",\"to_x_m\":" << s.target.x_m << ",\"to_y_m\":" << s.target.y_m
+             << ",\"distance_m\":" << s.distance_m << ",\"cumulative_distance_m\":" << s.cumulative_m
+             << ",\"heading_rad\":" << s.heading_rad << ",\"heading_deg\":" << s.heading_rad*180/nav::kPi
+             << ",\"rotation_rad\":" << s.rotation_rad << "}";
+    }
+    json << "],\"estimated_mission_time_s\":" << mission_s
+         << ",\"estimate_note\":\"profile estimate; PID settling and hardware slip may increase time\",\"instructions\":[";
+    int id=0;
+    for (int i=0;i<planner.segmentCount();++i) {
+        const auto& s=planner.segmentAt(i);
+        for (const char* type : {"ROTATE","MOVE_LINEAR","WAIT"}) {
+            const bool rotating=std::strcmp(type,"ROTATE")==0;
+            const bool moving=std::strcmp(type,"MOVE_LINEAR")==0;
+            const double rotation=rotating?s.rotation_rad:0;
+            json << (id?",":"") << "{\"id\":" << id << ",\"type\":\"" << type
+                 << "\",\"from\":" << s.from << ",\"to\":" << s.to
+                 << ",\"target_distance_m\":" << (moving?s.distance_m:0) << ",\"target_heading_rad\":" << s.heading_rad
+                 << ",\"relative_rotation_rad\":" << rotation << ",\"max_velocity_mps\":" << speed
+                 << ",\"target_left_m\":" << (rotating?-c.drive.wheel_base_m*rotation/2:moving?s.distance_m:0)
+                 << ",\"target_right_m\":" << (rotating?c.drive.wheel_base_m*rotation/2:moving?s.distance_m:0)
+                 << ",\"max_angular_velocity_radps\":" << angular_limit
+                 << ",\"max_acceleration_mps2\":" << c.motion.max_linear_accel_mps2
+                 << ",\"max_deceleration_mps2\":" << c.execution.max_deceleration_mps2
+                 << ",\"position_tolerance_m\":" << c.execution.distance_tolerance_m
+                 << ",\"heading_tolerance_rad\":" << c.execution.heading_tolerance_rad
+                 << ",\"settling_ms\":" << c.execution.settling_ms
+                 << ",\"timeout_ms\":" << c.execution.instruction_timeout_ms << "}";
+            ++id;
+        }
+    }
+    json << (id?",":"") << "{\"id\":" << id << ",\"type\":\"STOP\",\"from\":" << destination
+         << ",\"to\":" << destination << ",\"target_distance_m\":0,\"max_velocity_mps\":0},{\"id\":" << id+1
+         << ",\"type\":\"ARRIVED\",\"from\":" << destination << ",\"to\":" << destination << "}]}";
+    const auto data=json.str();
+    if (data.size()>=static_cast<std::size_t>(size)) return 0;
+    std::memcpy(out,data.c_str(),data.size()+1);
+    return data.size();
+}
+
+uint32_t nav_map_signature(const char* graph_json,const char* scene_json) {
+    nav::Graph graph; nav::SceneObstacles scene; char error[160];
+    if(!nav::loadGraph(graph_json,graph,error,sizeof(error)) || !nav::loadSceneObstacles(scene_json,scene,error,sizeof(error))) return 0;
+    return nav::motionMapSignature(graph,scene);
 }
 
 void nav_cancel(nav_handle handle) {
@@ -186,6 +333,9 @@ void nav_reset(nav_handle handle) {
         session->fsm.reset();
         session->has_accepted = false;
         session->last_accepted_ms = 0;
+        session->left_encoder.reset(); session->right_encoder.reset();
+        session->encoder_timestamp_us=0;
+        session->odometry.reset(session->config.initial_pose,0,0);
     }
 }
 
@@ -203,11 +353,23 @@ int nav_apply_scene(nav_handle handle, const char* scene_json, double obstacle_c
         setLastError(error);
         return -1;
     }
+    nav::SceneObstacles scene;
+    if(session->config.execution.enabled && scene_json) {
+        if(!nav::loadSceneObstacles(scene_json,scene,error,sizeof(error))) return -1;
+        blocked_edges=nav::filterGraphForTrolley(session->base_graph,scene,session->config.geometry,
+            std::max(session->config.execution.clearance_m,static_cast<float>(obstacle_clearance_m)),filtered);
+        if(blocked_edges<0) return -1;
+    }
+    session->scene=scene;
+    session->has_scene=session->config.execution.enabled && scene_json;
     session->graph = filtered;
     // Clear both the active and emergency-stop-held destination before rebinding
     // the graph. A route from the previous scene must never resume implicitly.
     session->fsm.cancelNavigation();
     session->fsm.begin(&session->graph, session->config);
+    session->fsm.setMotionScene(session->has_scene?&session->scene:nullptr);
+    session->left_encoder.reset(); session->right_encoder.reset(); session->encoder_timestamp_us=0;
+    session->odometry.reset(session->config.initial_pose,0,0);
     session->has_accepted = false;
     session->last_accepted_ms = 0;
     setLastError("");

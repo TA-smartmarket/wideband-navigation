@@ -952,7 +952,7 @@ static void test_telemetry_json_contract() {
     status.position_quality = 0.92f;
     status.position_valid = true;
 
-    char buffer[1024];
+    char buffer[2048];
     const int written = statusToJson(status, "TROLLEY_01", 5000, buffer, sizeof(buffer));
     TEST_ASSERT_TRUE(written > 0);
 

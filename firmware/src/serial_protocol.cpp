@@ -1,6 +1,7 @@
 #include "serial_protocol.hpp"
 
 #include <ArduinoJson.h>
+#include "navigation/config_loader.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -45,10 +46,58 @@ bool parseDashboardCommand(const char* line, DashboardCommand& command, char* er
         return false;
     }
     const char* type = root["type"] | "";
-    if (std::strcmp(type, "hello") == 0) command.kind = DashboardCommandKind::HELLO;
+    if (std::strcmp(type,"navigation.arm")==0 || std::strcmp(type,"navigation.start")==0 ||
+        std::strcmp(type,"navigation.resume")==0) {
+        if (!root["boot_id"].is<uint32_t>() || !root["command_id"].is<uint64_t>() ||
+            !root["timestamp_ms"].is<uint64_t>()) return false;
+        command.boot_id=root["boot_id"].as<uint32_t>();
+        if (!root["map_signature"].is<uint32_t>()) return false;
+        command.map_signature=root["map_signature"].as<uint32_t>();
+        command.command_id=root["command_id"].as<uint64_t>();
+        command.timestamp_ms=root["timestamp_ms"].as<uint64_t>();
+        if (!command.command_id) return false;
+    }
+    if (std::strcmp(type,"motion.configure") == 0) {
+        nav::NavigationConfig config;
+        if (!root["execution"].is<JsonObjectConst>() || !root["motion"].is<JsonObjectConst>() ||
+            !nav::loadNavigationConfig(line,config,error,error_size)) return false;
+        command.motion=config.motion; command.execution=config.execution;
+        command.kind=DashboardCommandKind::MOTION_CONFIGURE;
+    } else if (std::strcmp(type,"geometry.replace") == 0) {
+        nav::NavigationConfig candidate;
+        if (!root["geometry"].is<JsonObjectConst>() ||
+            !nav::loadNavigationConfig(line,candidate,error,error_size)) return false;
+        command.geometry=candidate.geometry;
+        command.kind=DashboardCommandKind::GEOMETRY_REPLACE;
+    } else if (std::strcmp(type, "geometry.set") == 0) {
+        if (!finiteNumber(root["left_diameter_m"],command.left_diameter_m) ||
+            !finiteNumber(root["right_diameter_m"],command.right_diameter_m) ||
+            !finiteNumber(root["effective_track_m"],command.effective_track_m) ||
+            command.left_diameter_m<.10f || command.left_diameter_m>.16f ||
+            command.right_diameter_m<.10f || command.right_diameter_m>.16f ||
+            command.effective_track_m<.30f || command.effective_track_m>.60f) return false;
+        command.kind=DashboardCommandKind::GEOMETRY_SET;
+    } else if (std::strcmp(type, "calibration.arm") == 0) {
+        if (!root["confirmed"].is<bool>() || !root["confirmed"].as<bool>()) return false;
+        command.kind = DashboardCommandKind::CALIBRATION_ARM;
+    } else if (std::strcmp(type, "calibration.heartbeat") == 0) {
+        command.kind = DashboardCommandKind::CALIBRATION_HEARTBEAT;
+    } else if (std::strcmp(type, "calibration.move") == 0) {
+        if (!finiteNumber(root["left_m"],command.calibration_left_m) ||
+            !finiteNumber(root["right_m"],command.calibration_right_m) ||
+            !finiteNumber(root["speed_mps"],command.calibration_speed_mps) ||
+            std::fabs(command.calibration_left_m)>3 || std::fabs(command.calibration_right_m)>3 ||
+            command.calibration_speed_mps<.005f || command.calibration_speed_mps>.15f) return false;
+        command.kind = DashboardCommandKind::CALIBRATION_MOVE;
+    } else if (std::strcmp(type, "hello") == 0) command.kind = DashboardCommandKind::HELLO;
     else if (std::strcmp(type, "estop") == 0) command.kind = DashboardCommandKind::ESTOP;
     else if (std::strcmp(type, "estop.reset") == 0) command.kind = DashboardCommandKind::RESET_ESTOP;
     else if (std::strcmp(type, "navigation.stop") == 0) command.kind = DashboardCommandKind::NAVIGATION_STOP;
+    else if (std::strcmp(type, "navigation.arm") == 0) command.kind = DashboardCommandKind::NAVIGATION_ARM;
+    else if (std::strcmp(type, "navigation.start") == 0) command.kind = DashboardCommandKind::NAVIGATION_START;
+    else if (std::strcmp(type, "navigation.pause") == 0) command.kind = DashboardCommandKind::NAVIGATION_PAUSE;
+    else if (std::strcmp(type, "navigation.resume") == 0) command.kind = DashboardCommandKind::NAVIGATION_RESUME;
+    else if (std::strcmp(type, "navigation.cancel") == 0) command.kind = DashboardCommandKind::NAVIGATION_CANCEL;
     else if (std::strcmp(type, "config.get") == 0) command.kind = DashboardCommandKind::CONFIG_GET;
     else if (std::strcmp(type, "config.save") == 0) command.kind = DashboardCommandKind::CONFIG_SAVE;
     else if (std::strcmp(type, "config.defaults") == 0) command.kind = DashboardCommandKind::CONFIG_DEFAULTS;

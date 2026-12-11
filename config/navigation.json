@@ -35,7 +35,7 @@
     }
   },
   "motion": {
-    "max_linear_speed_mps": 0.60,
+    "max_linear_speed_mps": 0.5,
     "min_linear_speed_mps": 0.08,
     "max_angular_speed_radps": 2.2,
     "rotate_in_place_threshold_deg": 55.0,
@@ -55,7 +55,7 @@
   },
   "robot": {
     "wheel_radius_m": 0.0635,
-    "wheel_base_m": 0.32,
+    "wheel_base_m": 0.42,
     "max_wheel_speed_mps": 0.7,
     "motor_deadband_mps": 0.005,
     "left_gain": 1.0,
@@ -69,16 +69,20 @@
       "max_abs_sensor_rpm": 600.0,
       "stale_timeout_ms": 100
     },
-    "left": {"invert_direction": false},
-    "right": {"invert_direction": false},
+    "left": {
+      "invert_direction": true
+    },
+    "right": {
+      "invert_direction": false
+    },
     "comment": "Each AS5600 uses its own ESP32-S3 I2C controller because both sensors have fixed address 0x36. Verify magnet alignment and direction on the physical axle."
   },
   "wheel_velocity_control": {
     "enabled": true,
     "common": {
-      "kp": 0.35,
-      "ki": 0.08,
-      "kd": 0.01,
+      "kp": 0.10,
+      "ki": 0.0,
+      "kd": 0.0,
       "derivative_filter_alpha": 0.2,
       "integral_limit_rpm": 30.0,
       "max_abs_rpm": 200.0,
@@ -91,12 +95,16 @@
     "comment": "Provisional safe software defaults. Tune only with wheels raised, current-limited power, and measured AS5600 feedback."
   },
   "odometry": {
-    "initial_pose": {"x_m": 0.8, "y_m": 0.9, "heading_rad": 0.0}
+    "initial_pose": {
+      "x_m": 0.8,
+      "y_m": 0.9,
+      "heading_rad": 0.0
+    }
   },
   "control": {
     "navigation_rate_hz": 20.0,
     "wheel_rate_hz": 100.0,
-    "telemetry_rate_hz": 5.0
+    "telemetry_rate_hz": 2.0
   },
   "drive_kind": "stepper",
   "stepper": {
@@ -109,12 +117,50 @@
       "comment": "Commissioning ramp for the current STEP/DIR bench setup. Verify the NEMA23 full-step count, TB6600 DIP microstep/current settings, wheel geometry and maximum stable step rate before increasing it. max_step_rate_hz must not exceed firmware kStepperTimerBaseHz."
     },
     "left": {
-      "invert_direction": false
+      "invert_direction": true
     },
     "right": {
-      "invert_direction": true
+      "invert_direction": false
     },
     "enable_odometry": true,
     "comment": "Stepper axes. drive_kind selects the actuator. invert_direction flips DIR for mirrored mounting. Set microsteps to the final TB6600 DIP setting; do not assume this development value is suitable for the trolley."
+  },
+  "geometry": {
+    "overall_length_m": 0.52,
+    "overall_width_m": 0.49,
+    "overall_height_m": 0.775,
+    "drive_track_width_m": 0.42,
+    "effective_track_width_m": 0.42,
+    "caster_track_width_m": 0.32,
+    "wheelbase_m": 0.41,
+    "nominal_wheel_diameter_m": 0.127,
+    "left_effective_diameter_m": 0.127,
+    "right_effective_diameter_m": 0.127,
+    "front_overhang_m": 0,
+    "rear_overhang_m": 0,
+    "caster_trail_m": 0,
+    "uwb_offset_x_m": 0,
+    "uwb_offset_y_m": 0,
+    "width_measured": false,
+    "wheelbase_measured": false,
+    "overhang_measured": false,
+    "caster_trail_measured": false,
+    "uwb_offset_measured": false
+  },
+  "execution": {
+    "enabled": true,
+    "commissioning_speed_mps": 0.1,
+    "max_deceleration_mps2": 0.35,
+    "distance_kp": 1.0,
+    "distance_tolerance_m": 0.03,
+    "heading_tolerance_rad": 0.035,
+    "settled_linear_mps": 0.015,
+    "settled_angular_radps": 0.03,
+    "clearance_m": 0.03,
+    "settling_ms": 300,
+    "instruction_timeout_ms": 120000,
+    "uwb_correction_gain": 0.1,
+    "uwb_correction_step_m": 0.005,
+    "uwb_max_disagreement_m": 0.5
   }
 }

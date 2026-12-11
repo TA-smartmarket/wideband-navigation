@@ -28,7 +28,7 @@
   },
   "physics": {
     "wheel_radius_m": 0.0635,
-    "wheel_base_m": 0.32,
+    "wheel_base_m": 0.42,
     "max_wheel_speed_mps": 0.7,
     "motor_time_constant_s": 0.12,
     "motor_deadband_command": 0.03,

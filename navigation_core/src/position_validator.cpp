@@ -36,7 +36,8 @@ MeasurementValidation validateMeasurement(const PositionMeasurement& measurement
         result.status = MeasurementStatus::INVALID_FLAG;
         return result;
     }
-    if (!isFinite(measurement.quality) || measurement.quality < config.minimum_quality) {
+    if (!isFinite(measurement.quality) || measurement.quality < config.minimum_quality ||
+        measurement.quality > 1.0f) {
         result.status = MeasurementStatus::LOW_QUALITY;
         return result;
     }
@@ -53,7 +54,7 @@ MeasurementValidation validateMeasurement(const PositionMeasurement& measurement
 
     // Timestamp sanity: the sample must not come from the future and must not
     // be older than the configured staleness window.
-    if (measurement.timestamp_ms == 0) {
+    if (measurement.timestamp_ms == 0 || measurement.timestamp_ms > now_ms) {
         result.status = MeasurementStatus::STALE_TIMESTAMP;
         return result;
     }

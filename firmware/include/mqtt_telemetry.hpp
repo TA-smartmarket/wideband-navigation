@@ -55,6 +55,7 @@ private:
     std::size_t assembling_length_{0};
     uint8_t pending_mask_{0};
     bool command_pending_{false};
+    bool estop_pending_{false};
     wl_status_t last_wifi_status_{WL_NO_SHIELD};
     uint32_t last_wifi_attempt_ms_{0};
     uint32_t last_mqtt_attempt_ms_{0};

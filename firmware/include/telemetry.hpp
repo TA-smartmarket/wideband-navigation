@@ -11,6 +11,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include <freertos/queue.h>
 
 #include "app_config.hpp"
 #include "navigation/command_parser.hpp"
@@ -47,7 +48,8 @@ private:
 class TelemetryPublisher {
 public:
     explicit TelemetryPublisher(ITelemetrySink* sink, ITelemetrySink* mirror = nullptr)
-        : sink_(sink), mirror_(mirror), publish_mutex_(xSemaphoreCreateMutex()) {}
+        : sink_(sink), mirror_(mirror), publish_mutex_(xSemaphoreCreateMutex()),
+          message_queue_(xQueueCreate(16, 192)) {}
 
     /// Emit one JSON telemetry line (the documented contract).
     void publishJson(const nav::NavigationStatus& status, uint64_t timestamp_ms);
@@ -63,9 +65,10 @@ public:
     /// Emit a short single-line event notice.
     void publishEvent(const char* tag, const char* message);
 
-    /// Let an optional non-blocking mirror advance its transport. Call only
-    /// from the telemetry/I/O task, never the navigation control task.
-    void serviceMirror();
+    /// Bounded diagnostic queue: a full queue drops a message, never stalls control.
+    void enqueueMessage(const char* text);
+    /// Drain from the telemetry task, outside the navigation status lock.
+    void serviceMessages();
 
     uint32_t publishedCount() const { return published_count_; }
 
@@ -77,6 +80,7 @@ private:
     char buffer_[TELEMETRY_BUFFER]{};
     uint32_t published_count_{0};
     SemaphoreHandle_t publish_mutex_{nullptr};
+    QueueHandle_t message_queue_{nullptr};
 };
 
 }  // namespace firmware

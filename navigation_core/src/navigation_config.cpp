@@ -4,8 +4,34 @@
 
 namespace nav {
 
+void applyGeometry(NavigationConfig& c, const TrolleyGeometry& g) {
+    c.geometry=g;
+    c.drive.wheel_radius_m=g.nominal_wheel_diameter_m/2;
+    c.drive.wheel_base_m=g.effective_track_width_m;
+    c.odometry.wheel_radius_m=g.left_effective_diameter_m/2;
+    c.odometry.right_wheel_radius_m=g.right_effective_diameter_m/2;
+    c.odometry.wheel_track_m=g.effective_track_width_m;
+    c.stepper_left.wheel_radius_m=c.odometry.wheel_radius_m;
+    c.stepper_right.wheel_radius_m=c.odometry.right_wheel_radius_m;
+}
+
 ConfigValidation validateConfig(const NavigationConfig& config) {
     ConfigValidation result;
+    if (!validGeometry(config.geometry)) { result.fail("invalid trolley geometry"); return result; }
+    const auto& e = config.execution;
+    const float positive[] = {e.commissioning_speed_mps, e.max_deceleration_mps2,
+        e.distance_kp, e.distance_tolerance_m, e.heading_tolerance_rad,
+        e.settled_linear_mps, e.settled_angular_radps, e.uwb_correction_step_m, e.uwb_max_disagreement_m};
+    for (float value : positive) {
+        if (!isFinite(value) || value <= 0) { result.fail("execution limits must be finite and positive"); return result; }
+    }
+    if (e.commissioning_speed_mps > config.motion.max_linear_speed_mps ||
+        e.heading_tolerance_rad > 0.35f || !isFinite(e.clearance_m) || e.clearance_m < 0 ||
+        !isFinite(e.uwb_correction_gain) || e.uwb_correction_gain<0 || e.uwb_correction_gain>1 ||
+        e.uwb_correction_step_m>e.distance_tolerance_m ||
+        e.settling_ms == 0 || e.instruction_timeout_ms <= e.settling_ms) {
+        result.fail("invalid execution speed, tolerance, clearance or timeout"); return result;
+    }
 
     if (config.position_source != PositionSourceMode::ENCODER_ODOMETRY &&
         config.position_source != PositionSourceMode::EXTERNAL_MOCK_UWB &&

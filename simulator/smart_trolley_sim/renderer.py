@@ -301,26 +301,27 @@ class Renderer:
             pygame.draw.line(self.screen, COLOR_TROLLEY_MEASURED, measured,
                              viewport.to_screen(true_x, true_y), 1)
 
-        # Ground truth body: a rectangle aligned with the true heading.
-        center = viewport.to_screen(true_x, true_y)
-        length_px = max(10, viewport.meters_to_px(0.45))
-        width_px = max(8, viewport.meters_to_px(0.32))
-        forward = (math.cos(theta), math.sin(theta))
-        left = (-math.sin(theta), math.cos(theta))
-        half_len = 0.5 * length_px
-        half_wid = 0.5 * width_px
-        corners = []
-        for along, across in ((half_len, half_wid), (half_len, -half_wid),
-                              (-half_len, -half_wid), (-half_len, half_wid)):
-            # Screen Y is flipped, so negate the Y component.
-            cx = center[0] + along * forward[0] + across * left[0]
-            cy = center[1] - (along * forward[1] + across * left[1])
-            corners.append((cx, cy))
-        pygame.draw.polygon(self.screen, COLOR_TROLLEY, corners)
-        pygame.draw.polygon(self.screen, (30, 34, 40), corners, 2)
-        # Heading indicator (nose).
-        nose = (center[0] + forward[0] * half_len * 1.6, center[1] - forward[1] * half_len * 1.6)
-        pygame.draw.line(self.screen, (40, 44, 52), center, nose, 3)
+        # Body coordinates use the rear axle, with external drive wheels.
+        g = engine.trolley_geometry
+        length = g.get("overall_length_m", .520)
+        wheelbase = g.get("wheelbase_m", .410)
+        rear = g.get("rear_overhang_m", 0) if g.get("overhang_measured") else (length-wheelbase)/2
+        track = g.get("drive_track_width_m", .420)
+        width = min(g.get("overall_width_m", .490), track-.045)
+        diameter = g.get("nominal_wheel_diameter_m", .127)
+        def point(x, y):
+            return viewport.to_screen(true_x+x*math.cos(theta)-y*math.sin(theta),
+                                      true_y+x*math.sin(theta)+y*math.cos(theta))
+        def rectangle(x, y, dx, dy, color):
+            corners = [point(x+a*dx/2,y+b*dy/2) for a,b in [(1,1),(1,-1),(-1,-1),(-1,1)]]
+            pygame.draw.polygon(self.screen,color,corners)
+            pygame.draw.polygon(self.screen,(30,34,40),corners,1)
+        rectangle(length/2-rear,0,length,width,COLOR_TROLLEY)
+        for side in (-1,1):
+            rectangle(0,side*track/2,diameter,.035,(65,109,151))
+            rectangle(wheelbase,side*g.get("caster_track_width_m",.320)/2,diameter,.025,(80,127,112))
+        pygame.draw.circle(self.screen,(240,180,80),point(0,0),3)
+        pygame.draw.line(self.screen,(40,44,52),point(0,0),point(wheelbase,0),2)
 
         # Navigation input point (the filtered position the core is using).
         nav_point = viewport.to_screen(snapshot.x_m, snapshot.y_m)

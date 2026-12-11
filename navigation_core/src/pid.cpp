@@ -69,7 +69,7 @@ float PIDController::update(float setpoint, float measurement, float dt_s) {
     // accumulate at all and could output zero) while still preventing the
     // integral from growing past the actuator limit.
     float output = clampf(unsaturated, config_.output_min, config_.output_max);
-    if (output != unsaturated) {
+    if (output != unsaturated && config_.ki != 0.0f) {
         integral_ = clampf(output - p_term_ - d_term_, config_.integral_min, config_.integral_max);
     } else {
         integral_ = integral_candidate;

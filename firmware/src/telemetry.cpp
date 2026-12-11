@@ -34,9 +34,18 @@ void TelemetryPublisher::write(const char* text) {
     if (mirror_ != nullptr) mirror_->write(text);
 }
 
-void TelemetryPublisher::serviceMirror() {
-    // A mirror can implement deferred delivery in write(); the concrete MQTT
-    // sink is serviced explicitly by the telemetry task in main.cpp.
+void TelemetryPublisher::enqueueMessage(const char* text) {
+    char message[192]{};
+    std::snprintf(message, sizeof(message), "%s", text == nullptr ? "" : text);
+    if (message_queue_ != nullptr) xQueueSend(message_queue_, message, 0);
+}
+
+void TelemetryPublisher::serviceMessages() {
+    char message[192];
+    for (int i = 0; i < 16 && message_queue_ != nullptr &&
+         xQueueReceive(message_queue_, message, 0) == pdTRUE; ++i) {
+        write(message);
+    }
 }
 
 void TelemetryPublisher::publishJson(const nav::NavigationStatus& status, uint64_t timestamp_ms) {
@@ -70,19 +79,36 @@ void TelemetryPublisher::publishWheelJson(const WheelControlSnapshot& s,
     std::snprintf(
         buffer_, sizeof(buffer_),
         "{\"type\":\"wheel_telemetry\",\"schema_version\":1,\"timestamp_ms\":%llu,"
-        "\"encoder_healthy\":%s,"
+        "\"calibration\":{\"state\":%d,\"left_remaining_m\":%.6f,\"right_remaining_m\":%.6f,\"fault\":\"%s\"},"
+        "\"continuous_heading_rad\":%.8f,\"encoder_healthy\":%s,\"fault_reason\":\"%s\",\"fault_stop\":%s,"
+        "\"encoder_diagnostics\":{\"left_status\":%u,\"right_status\":%u,"
+        "\"left_failures\":%lu,\"right_failures\":%lu,\"left_rejected\":%lu,\"right_rejected\":%lu,"
+        "\"left_timestamp_us\":%llu,\"right_timestamp_us\":%llu,"
+        "\"left_read\":{\"raw_angle\":%u,\"timestamp_us\":%llu,\"ok\":%s,\"accepted\":%s},"
+        "\"right_read\":{\"raw_angle\":%u,\"timestamp_us\":%llu,\"ok\":%s,\"accepted\":%s}},"
         "\"left\":{\"target_rpm\":%.3f,\"actual_rpm\":%.3f,\"error_rpm\":%.3f,"
         "\"p\":%.3f,\"i\":%.3f,\"d\":%.3f,\"output_rpm\":%.3f,"
         "\"saturated\":%s,\"tracking_fault\":%s,\"raw_angle\":%u,"
-        "\"revolutions\":%.6f,\"step_count\":%llu},"
+        "\"revolutions\":%.6f,\"step_count\":%llu,\"encoder_counts\":%lld,\"displacement_m\":%.6f},"
         "\"right\":{\"target_rpm\":%.3f,\"actual_rpm\":%.3f,\"error_rpm\":%.3f,"
         "\"p\":%.3f,\"i\":%.3f,\"d\":%.3f,\"output_rpm\":%.3f,"
         "\"saturated\":%s,\"tracking_fault\":%s,\"raw_angle\":%u,"
-        "\"revolutions\":%.6f,\"step_count\":%llu},"
+        "\"revolutions\":%.6f,\"step_count\":%llu,\"encoder_counts\":%lld,\"displacement_m\":%.6f},"
         "\"odometry_pose\":{\"x_m\":%.4f,\"y_m\":%.4f,\"heading_rad\":%.5f,"
-        "\"valid\":%s,\"estimated\":true},\"pose_reset_count\":%lu,\"deadline_misses\":%lu}\n",
+        "\"valid\":%s,\"estimated\":true},\"pose_reset_count\":%lu,\"deadline_misses\":%lu,"
+        "\"measured_linear_mps\":%.5f,\"measured_angular_radps\":%.5f,\"wheel_travel_m\":%.6f,"
+        "\"signed_displacement_m\":%.6f,\"absolute_translation_m\":%.6f}\n",
         static_cast<unsigned long long>(timestamp_ms),
-        s.encoder_healthy ? "true" : "false",
+        static_cast<int>(s.calibration.state), s.calibration.left_remaining_m, s.calibration.right_remaining_m, s.calibration.fault,
+        s.odometry.continuous_heading_rad, s.encoder_healthy ? "true" : "false", s.fault_reason, s.fault_stop ? "true" : "false",
+        s.left_sensor_status, s.right_sensor_status,
+        static_cast<unsigned long>(s.left_encoder_failures), static_cast<unsigned long>(s.right_encoder_failures),
+        static_cast<unsigned long>(s.left_encoder_rejected), static_cast<unsigned long>(s.right_encoder_rejected),
+        static_cast<unsigned long long>(s.left_encoder.timestamp_us), static_cast<unsigned long long>(s.right_encoder.timestamp_us),
+        s.left_acquisition.raw_angle, static_cast<unsigned long long>(s.left_acquisition.timestamp_us),
+        s.left_acquisition.read_ok ? "true" : "false", s.left_acquisition.tracking_accepted ? "true" : "false",
+        s.right_acquisition.raw_angle, static_cast<unsigned long long>(s.right_acquisition.timestamp_us),
+        s.right_acquisition.read_ok ? "true" : "false", s.right_acquisition.tracking_accepted ? "true" : "false",
         static_cast<double>(s.left.target_rpm), static_cast<double>(s.left.measured_rpm),
         static_cast<double>(s.left.error_rpm), static_cast<double>(s.left.p_term),
         static_cast<double>(s.left.i_term), static_cast<double>(s.left.d_term),
@@ -90,6 +116,7 @@ void TelemetryPublisher::publishWheelJson(const WheelControlSnapshot& s,
         s.left.tracking_fault ? "true" : "false", s.left_encoder.raw_count,
         static_cast<double>(s.left_encoder.wheel_revolutions),
         static_cast<unsigned long long>(s.left_step_count),
+        static_cast<long long>(s.left_encoder.unwrapped_counts),s.odometry.left_displacement_m,
         static_cast<double>(s.right.target_rpm), static_cast<double>(s.right.measured_rpm),
         static_cast<double>(s.right.error_rpm), static_cast<double>(s.right.p_term),
         static_cast<double>(s.right.i_term), static_cast<double>(s.right.d_term),
@@ -97,10 +124,13 @@ void TelemetryPublisher::publishWheelJson(const WheelControlSnapshot& s,
         s.right.tracking_fault ? "true" : "false", s.right_encoder.raw_count,
         static_cast<double>(s.right_encoder.wheel_revolutions),
         static_cast<unsigned long long>(s.right_step_count),
+        static_cast<long long>(s.right_encoder.unwrapped_counts),s.odometry.right_displacement_m,
         static_cast<double>(s.odometry.pose.x_m), static_cast<double>(s.odometry.pose.y_m),
         static_cast<double>(s.odometry.pose.heading_rad), s.odometry.valid ? "true" : "false",
         static_cast<unsigned long>(s.pose_reset_count),
-        static_cast<unsigned long>(s.deadline_misses));
+        static_cast<unsigned long>(s.deadline_misses),
+        static_cast<double>(s.odometry.linear_velocity_mps),static_cast<double>(s.odometry.angular_velocity_radps),
+        s.odometry.wheel_travel_m,s.odometry.signed_displacement_m,static_cast<double>(s.odometry.travelled_distance_m));
     write(buffer_);
     ++published_count_;
 }
@@ -137,14 +167,10 @@ void TelemetryPublisher::publishStatusText(const nav::NavigationStatus& status) 
 }
 
 void TelemetryPublisher::publishEvent(const char* tag, const char* message) {
-    SemaphoreGuard guard(publish_mutex_);
-    if (sink_ == nullptr) {
-        return;
-    }
-    // Bounded formatting: snprintf never overflows and always terminates.
-    std::snprintf(buffer_, sizeof(buffer_), "[EVENT][%s] %s\n",
+    char line[192];
+    std::snprintf(line, sizeof(line), "[EVENT][%s] %s\n",
                   tag == nullptr ? "?" : tag, message == nullptr ? "" : message);
-    write(buffer_);
+    enqueueMessage(line);
 }
 
 }  // namespace firmware

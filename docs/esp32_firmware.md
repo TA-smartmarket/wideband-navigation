@@ -11,7 +11,7 @@ flowchart TB
     subgraph C0["Core 0 - communication and I/O"]
         TP["TaskPosition<br/>50 Hz poll"]
         TC["TaskCommands<br/>10 ms poll"]
-        TT["TaskTelemetry<br/>5 Hz publish"]
+        TT["TaskTelemetry<br/>2 Hz publish"]
     end
     subgraph C1["Core 1 - control"]
         TN["TaskNavigation<br/>20 Hz"]
@@ -65,7 +65,7 @@ configuration or initialisation fault can never result in motion.
 | `TaskWheelControl` | 1 | 6 | 6144 | 10 ms | AS5600 → wheel PID → STEP rate; encoder odometry |
 | `TaskPosition` | 0 | 4 | 4096 | 20 ms | read JSON lines, publish the latest sample |
 | `TaskCommands` | 0 | 3 | 4096 | 10 ms | parse console lines into command flags |
-| `TaskTelemetry` | 0 | 2 | 6144 | 200 ms | format and publish telemetry |
+| `TaskTelemetry` | 0 | 2 | 6144 | 500 ms | format and publish telemetry |
 
 All periodic tasks use `vTaskDelayUntil`, so their periods do not drift. The navigation loop
 never blocks: it takes the status mutex with a **zero** timeout and skips the
@@ -173,9 +173,18 @@ CMD:resume            return to navigation velocity mode
 
 ### Pin configuration
 
+The TB6600 channels were exchanged to correct reported reversed steering.
+The embedded firmware defaults now use left `invert_direction=true` and right
+`invert_direction=false`, keeping the DIR polarity of each electrical channel
+unchanged for forward/reverse. Simulator defaults are independent of this wiring.
+Saved NVS motor polarities override these defaults: verify the effective polarity
+before motion if calibration was previously saved. No saved calibration is erased.
+Verify that each AS5600 measures its physical left/right wheel before enabling
+closed-loop control; encoder wiring has not been inferred from the motor report.
+
 ```cpp
-inline constexpr StepperPins kStepperPinsLeft { /*step=*/4,  /*dir=*/5,  /*enable=*/6  };
-inline constexpr StepperPins kStepperPinsRight{ /*step=*/7,  /*dir=*/15, /*enable=*/16 };
+inline constexpr StepperPins kStepperPinsLeft { /*step=*/7,  /*dir=*/15, /*enable=*/16 };
+inline constexpr StepperPins kStepperPinsRight{ /*step=*/4,  /*dir=*/5,  /*enable=*/6  };
 inline constexpr uint32_t kStepperTimerBaseHz = 20000;
 ```
 
@@ -302,8 +311,8 @@ Edit [`firmware/include/pin_config.hpp`](../firmware/include/pin_config.hpp):
 
 ```cpp
 inline constexpr MotorPins kMotorPins{
-    /*left_pwm=*/4,  /*left_in1=*/5,  /*left_in2=*/6,
-    /*right_pwm=*/7, /*right_in1=*/15, /*right_in2=*/16,
+    /*left_pwm=*/7,  /*left_in1=*/15, /*left_in2=*/16,
+    /*right_pwm=*/4, /*right_in1=*/5, /*right_in2=*/6,
 };
 inline constexpr int kPwmFrequencyHz = 20000;
 inline constexpr int kPwmResolutionBits = 10;
@@ -329,10 +338,13 @@ Latest compile-tested build: RAM 16.5 % (54 192 / 327 680 bytes), Flash 13.3 %
 (445 925 / 3 342 336 bytes; mock: 445 929 bytes). These figures are compile evidence, not physical
 hardware verification.
 
-The firmware embeds the graph and the navigation parameters as string literals
-(`builtinGraphJson()`, `builtinNavigationJson()` in `app_context.cpp`), so it
-boots and navigates with no filesystem or server. `scripts/validate_config.py`
-checks the matching files in `config/`.
+PlatformIO embeds `config/graph.json`, `config/navigation.json` and
+`config/navigation_scene.json` directly as NUL-terminated text. The accessors in
+`app_context.cpp` expose these linked symbols, with no hand-edited configuration
+copy. The device boots without a filesystem/server. See
+[distance navigation](DISTANCE_NAVIGATION.md) for explicit ARM/START and
+[current build evidence](DISTANCE_IMPLEMENTATION_REPORT.md); the memory figures
+above describe an earlier build.
 
 ## 11. Hardware-in-the-loop test
 
@@ -352,7 +364,7 @@ CMD:start
 ```
 
 Expected: `WAITING_FOR_POSITION → READY → PLANNING → NAVIGATING`, a logged route
-with distance and planning time, telemetry lines at 5 Hz, and motor activity. If
+with distance and planning time, telemetry lines at 2 Hz, and motor activity. If
 the position stream stops for more than 750 ms the trolley must report
 `POSITION_LOST` and stop.
 
