@@ -119,9 +119,11 @@ MqttPositionProvider::MqttPositionProvider(const char* host, uint16_t port,
     nav::copyBounded(host_, sizeof(host_), host);
     port_ = port;
     nav::copyBounded(topic_, sizeof(topic_), topic);
-    auto* client = new (std::nothrow) PubSubClient();
+    auto* client = new (std::nothrow) PubSubClient(transport_);
     if (client != nullptr) {
         client->setCallback(mqttMessageCallback);
+        client->setBufferSize(1024);
+        client->setSocketTimeout(1);
         client_ = client;
         g_mqtt_provider = this;
     }

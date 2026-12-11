@@ -34,6 +34,7 @@ class MissionLockTests(unittest.TestCase):
         main.require_idle_mission()
 
     def test_arrival_unlocks_and_wheel_pose_survives_navigation_packet(self):
+        main.station.mode = "hardware"
         with patch.object(main.station, "_append_telemetry"):
             main.station.receive_packet({"type": "wheel_telemetry",
                                          "pose_reset_count": 3,

@@ -24,7 +24,11 @@ int statusToJson(const NavigationStatus& status, const char* trolley_id, uint64_
         "\"cross_track_error_m\":%.3f,\"planned_distance_m\":%.3f,"
         "\"remaining_distance_m\":%.3f,\"travelled_distance_m\":%.3f,"
         "\"heading_error_rad\":%.3f,\"replan_count\":%u,\"position_loss_events\":%u,"
-        "\"invalid_sample_count\":%u,\"plan_time_us\":%u,\"route_length\":%d},"
+        "\"invalid_sample_count\":%u,\"plan_time_us\":%u,\"route_length\":%d,"
+        "\"execution_state\":\"%s\",\"execution_error\":\"%s\",\"route_id\":%u,\"armed\":%s,\"segment_index\":%d,"
+        "\"current_node\":%d,\"next_node\":%d,\"segment_target_m\":%.3f,"
+        "\"segment_progress_m\":%.3f,\"segment_remaining_m\":%.3f,\"route_progress_m\":%.3f,"
+        "\"progress_percent\":%.1f,\"elapsed_ms\":%llu},"
         "\"pose\":{\"x_m\":%.3f,\"y_m\":%.3f,\"heading_rad\":%.3f,\"heading_valid\":%s},"
         "\"control\":{\"linear_velocity_mps\":%.3f,\"angular_velocity_radps\":%.3f,"
         "\"left_motor\":%.3f,\"right_motor\":%.3f,\"rotate_in_place\":%s},"
@@ -41,6 +45,12 @@ int statusToJson(const NavigationStatus& status, const char* trolley_id, uint64_
         static_cast<double>(sanitizeFinite(status.heading_error_rad)), static_cast<unsigned>(status.replan_count),
         static_cast<unsigned>(status.position_loss_events), static_cast<unsigned>(status.invalid_sample_count),
         static_cast<unsigned>(status.plan_time_us), status.route_length,
+        status.execution_state, status.execution_error, status.route_id, status.armed ? "true" : "false", status.segment_index,
+        status.current_node, status.next_node, static_cast<double>(sanitizeFinite(status.segment_target_m)),
+        static_cast<double>(sanitizeFinite(status.segment_progress_m)),
+        static_cast<double>(sanitizeFinite(status.segment_remaining_m)),
+        static_cast<double>(sanitizeFinite(status.route_progress_m)),
+        static_cast<double>(sanitizeFinite(status.progress_percent)), static_cast<unsigned long long>(status.elapsed_ms),
         static_cast<double>(sanitizeFinite(status.position.x_m)),
         static_cast<double>(sanitizeFinite(status.position.y_m)),
         static_cast<double>(sanitizeFinite(status.heading_rad)), status.heading_valid ? "true" : "false",

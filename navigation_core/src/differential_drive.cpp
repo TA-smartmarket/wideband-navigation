@@ -43,8 +43,9 @@ MotorCommand wheelVelocitiesToCommands(const WheelVelocities& wheels, const Diff
     const float left = isFinite(wheels.left_mps) ? wheels.left_mps : 0.0f;
     const float right = isFinite(wheels.right_mps) ? wheels.right_mps : 0.0f;
 
-    command.left = clampf(left / max_speed, -1.0f, 1.0f);
-    command.right = clampf(right / max_speed, -1.0f, 1.0f);
+    const float scale = std::fmax(max_speed, std::fmax(std::fabs(left), std::fabs(right)));
+    command.left = left / scale;
+    command.right = right / scale;
 
     // Per-side gain trim compensates a real motor/gearbox mismatch.
     command.left = clampf(command.left * (isFinite(config.left_gain) ? config.left_gain : 1.0f), -1.0f, 1.0f);

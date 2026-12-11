@@ -218,6 +218,30 @@ def validate_navigation(document: dict, map_info: dict) -> dict:
     _require(0 <= rotate <= 180,
              "navigation.json: motion.rotate_in_place_threshold_deg must be in [0, 180]")
 
+    if "execution" in document:
+        execution = document["execution"]
+        _require(isinstance(execution, dict) and isinstance(execution.get("enabled"), bool),
+                 "navigation.json: execution.enabled must be boolean")
+        positive = ("commissioning_speed_mps", "max_deceleration_mps2", "distance_kp",
+                    "distance_tolerance_m", "heading_tolerance_rad", "settled_linear_mps",
+                    "settled_angular_radps", "uwb_correction_step_m", "uwb_max_disagreement_m")
+        values = {key: _number(execution, key, "navigation.json execution") for key in positive}
+        _require(all(math.isfinite(value) and value > 0 for value in values.values()),
+                 "navigation.json: execution limits must be finite and positive")
+        _require(values["commissioning_speed_mps"] <= max_linear and values["heading_tolerance_rad"] <= .35,
+                 "navigation.json: execution speed/heading tolerance exceeds operating limits")
+        clearance = _number(execution, "clearance_m", "navigation.json execution")
+        gain = _number(execution, "uwb_correction_gain", "navigation.json execution")
+        _require(math.isfinite(clearance) and clearance >= 0 and 0 <= gain <= 1,
+                 "navigation.json: invalid execution clearance/UWB gain")
+        _require(values["uwb_correction_step_m"] <= values["distance_tolerance_m"],
+                 "navigation.json: UWB correction step exceeds distance tolerance")
+        settling = _number(execution, "settling_ms", "navigation.json execution")
+        deadline = _number(execution, "instruction_timeout_ms", "navigation.json execution")
+        _require(math.isfinite(settling) and math.isfinite(deadline) and
+                 settling.is_integer() and deadline.is_integer() and 0 < settling < deadline,
+                 "navigation.json: execution settling/timeout must be ordered positive integers")
+
     robot = document.get("robot", {})
     radius = _number(robot, "wheel_radius_m", "navigation.json robot")
     base = _number(robot, "wheel_base_m", "navigation.json robot")
@@ -394,6 +418,18 @@ def main(argv: list[str] | None = None) -> int:
     except ValidationError as exc:
         print(f"[FAIL] {exc}")
         failures += 1
+
+    scene_path = config_dir / "navigation_scene.json"
+    if scene_path.exists():
+        try:
+            if str(REPO_ROOT) not in sys.path: sys.path.insert(0, str(REPO_ROOT))
+            from dashboard.models import validate_scene
+            scene = load_json(scene_path)
+            validate_scene(scene, load_json(files["map"]), load_json(files["graph"]))
+            print(f"[ok] navigation_scene.json {len(scene['scene']['obstacles'])} static obstacle(s)")
+        except (ValueError, KeyError, TypeError, ValidationError) as exc:
+            print(f"[FAIL] navigation scene: {exc}")
+            failures += 1
 
     if failures:
         print(f"\n{failures} configuration file(s) invalid")

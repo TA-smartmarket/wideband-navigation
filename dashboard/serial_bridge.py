@@ -33,7 +33,9 @@ class SerialBridge:
     _port: Any = None
     _thread: threading.Thread | None = None
     _stop: threading.Event = field(default_factory=threading.Event)
-    _outgoing: queue.Queue[bytes] = field(default_factory=queue.Queue)
+    _outgoing: queue.Queue = field(default_factory=lambda: queue.Queue(maxsize=64))
+    _incoming: bytearray = field(default_factory=bytearray)
+    _discarding_line: bool = False
     connected_port: str | None = None
     baud_rate: int = 115200
     last_rx_monotonic: float | None = None
@@ -52,14 +54,25 @@ class SerialBridge:
         # Manual control sends a heartbeat every 100 ms and firmware expires it
         # after 350 ms. A 100 ms blocking read plus one-write-per-loop left no
         # scheduling margin and allowed the TX queue to grow continuously.
-        self._port = serial.Serial(port, baudrate=baud_rate, timeout=0.02, write_timeout=0.5)
+        device = serial.Serial(port=None, baudrate=baud_rate, timeout=0.02, write_timeout=0.5)
+        # Set modem lines before open: CH343 DTR/RTS otherwise reset the ESP32 pose.
+        device.dtr = device.rts = False
+        device.port = port
+        device.open()
+        self._port = device
         # A reconnect can begin halfway through a telemetry line that was
         # already buffered by the USB-UART bridge. Drop that stale fragment so
         # the NDJSON decoder always starts on a complete new line.
         self._port.reset_input_buffer()
         self.connected_port, self.baud_rate = port, baud_rate
-        self._stop.clear()
-        self._thread = threading.Thread(target=self._run, name="esp32-serial", daemon=True)
+        self.last_rx_monotonic = None
+        self._incoming.clear()
+        self._discarding_line = False
+        self._stop = threading.Event()
+        self._outgoing = queue.Queue(maxsize=64)
+        self._thread = threading.Thread(target=self._run,
+                                        args=(self._port, self._stop, self._outgoing),
+                                        name="esp32-serial", daemon=True)
         self._thread.start()
         self.on_event("SERIAL_CONNECTED", f"{port} @ {baud_rate}")
         self.send({"type": "hello", "protocol_version": PROTOCOL_VERSION})
@@ -85,7 +98,18 @@ class SerialBridge:
             raise RuntimeError("ESP32 is not connected")
         message = dict(payload)
         message.setdefault("protocol_version", PROTOCOL_VERSION)
-        self._outgoing.put((json.dumps(message, separators=(",", ":"), allow_nan=False) + "\n").encode())
+        raw = (json.dumps(message, separators=(",", ":"), allow_nan=False) + "\n").encode()
+        if message.get("type") in {"estop", "navigation.stop"}:
+            # A queued movement must not delay or follow an operator stop.
+            while True:
+                try:
+                    self._outgoing.get_nowait()
+                except queue.Empty:
+                    break
+        try:
+            self._outgoing.put_nowait((time.monotonic(), message.get("type"), raw))
+        except queue.Full as exc:
+            raise RuntimeError("serial command queue is full; command rejected") from exc
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -99,38 +123,71 @@ class SerialBridge:
             "tx_lines": self.tx_lines,
         }
 
-    def _run(self) -> None:
-        while not self._stop.is_set() and self._port:
+    def _receive_bytes(self, chunk: bytes) -> None:
+        for byte in chunk:
+            if byte in (10, 13):
+                raw = bytes(self._incoming)
+                self._incoming.clear()
+                if self._discarding_line:
+                    self._discarding_line = False
+                    continue
+                if not raw:
+                    continue
+                self._receive_line(raw)
+            elif not self._discarding_line:
+                if len(self._incoming) >= 8192:
+                    self._incoming.clear()
+                    self._discarding_line = True
+                    self.on_event("SERIAL_ERROR", "oversized telemetry line discarded")
+                else:
+                    self._incoming.append(byte)
+
+    def _receive_line(self, raw: bytes) -> None:
+        line = raw.decode("utf-8", errors="replace").strip()
+        if not line:
+            return
+        self.rx_lines += 1
+        if not line.startswith("{"):
+            self.recent_diagnostics.append(line)
+            self.on_event("ESP32_LOG", line)
+            return
+        try:
+            message = json.loads(line)
+            if not isinstance(message, dict):
+                raise ValueError("JSON packet is not an object")
+            json.dumps(message, allow_nan=False)
+            self.on_message(message)
+            if message.get("type") in {"telemetry", "wheel_telemetry", "position_verification"}:
+                self.last_rx_monotonic = time.monotonic()
+        except (TypeError, ValueError) as exc:
+            self.on_event("SERIAL_ERROR", str(exc))
+
+    def _run(self, port: Any, stop: threading.Event, outgoing: queue.Queue) -> None:
+        while not stop.is_set():
             try:
                 # Drain a bounded burst before waiting for RX. This keeps the
                 # newest WASD heartbeat close to real time while still yielding
                 # regularly to telemetry reception and disconnect handling.
                 for _ in range(32):
                     try:
-                        raw = self._outgoing.get_nowait()
+                        queued_at, kind, raw = outgoing.get_nowait()
                     except queue.Empty:
                         break
-                    self._port.write(raw)
+                    if kind in {"motor.manual", "navigation.destination", "navigation.arm", "navigation.start", "navigation.resume", "calibration.arm", "calibration.move", "calibration.heartbeat"} and time.monotonic() - queued_at > 0.35:
+                        continue
+                    if stop.is_set():
+                        return
+                    if port.write(raw) != len(raw):
+                        raise OSError("incomplete serial write")
                     self.tx_lines += 1
-                raw_line = self._port.readline()
-                if not raw_line:
-                    continue
-                line = raw_line.decode("utf-8", errors="replace").strip()
-                if not line:
-                    continue
-                self.rx_lines += 1
-                self.last_rx_monotonic = time.monotonic()
-                if not line.startswith("{"):
-                    self.recent_diagnostics.append(line)
-                    self.on_event("ESP32_LOG", line)
-                    continue
-                message = json.loads(line)
-                if not isinstance(message, dict):
-                    raise ValueError("JSON packet is not an object")
-                self.on_message(message)
+                chunk = port.read(min(4096, max(1, port.in_waiting)))
+                if stop.is_set():
+                    return
+                self._receive_bytes(chunk)
             except (OSError, ValueError, json.JSONDecodeError) as exc:
                 self.recent_diagnostics.append(str(exc))
                 self.on_event("SERIAL_ERROR", str(exc))
                 if isinstance(exc, OSError):
-                    self.disconnect()
+                    if self._port is port:
+                        self.disconnect()
                     return

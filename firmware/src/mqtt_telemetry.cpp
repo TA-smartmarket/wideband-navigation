@@ -1,4 +1,5 @@
 #include "mqtt_telemetry.hpp"
+#include "serial_protocol.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -218,6 +219,8 @@ bool MqttTelemetrySink::processPacket(uint8_t header, const uint8_t* data, std::
         return true;
     }
     if (type != 3u) return true;
+    if ((header & 0x01u) != 0u) return true;  // never replay retained motor commands
+    if ((header & 0x08u) != 0u) return true;  // duplicate publish cannot restart a mission
     if (size < 2u) return false;
     const std::size_t topic_size = (static_cast<std::size_t>(data[0]) << 8u) | data[1];
     if (topic_size == 0u || topic_size + 2u > size || topic_size >= 128u) return false;
@@ -258,10 +261,19 @@ void MqttTelemetrySink::readPackets() {
 void MqttTelemetrySink::queueCommand(const char* topic, const uint8_t* payload, unsigned int length) {
 #if NAVIGATION_ENABLE_MQTT_CONTROL
     if (topic == nullptr || payload == nullptr || std::strcmp(topic, command_topic_) != 0 || length == 0 || length >= sizeof(pending_command_)) return;
+    char command_text[SERIAL_LINE_BUFFER]{};
+    std::memcpy(command_text, payload, length);
+    DashboardCommand command;
+    if (!parseDashboardCommand(command_text, command, nullptr, 0)) return;
     portENTER_CRITICAL(&mux_);
+    if (command.kind == DashboardCommandKind::ESTOP) {
+        estop_pending_ = true;
+        command_pending_ = false;
+    } else if (!estop_pending_) {
     std::memcpy(pending_command_, payload, length);
     pending_command_[length] = '\0';
     command_pending_ = true;
+    }
     portEXIT_CRITICAL(&mux_);
 #else
     (void)topic; (void)payload; (void)length;
@@ -272,7 +284,11 @@ bool MqttTelemetrySink::takeCommand(char* destination, std::size_t destination_s
     if (destination == nullptr || destination_size == 0) return false;
     bool found = false;
     portENTER_CRITICAL(&mux_);
-    if (command_pending_) {
+    if (estop_pending_) {
+        std::snprintf(destination, destination_size, "{\"type\":\"estop\",\"protocol_version\":1}");
+        estop_pending_ = false;
+        found = true;
+    } else if (command_pending_) {
         std::strncpy(destination, pending_command_, destination_size - 1);
         destination[destination_size - 1] = '\0';
         command_pending_ = false;

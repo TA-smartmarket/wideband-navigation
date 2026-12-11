@@ -110,6 +110,8 @@ const char* commandName(CommandKind kind) {
             return "destination";
         case CommandKind::START:
             return "start";
+        case CommandKind::ARM: return "arm";
+        case CommandKind::PAUSE: return "pause";
         case CommandKind::STOP:
             return "stop";
         case CommandKind::CANCEL:
@@ -149,7 +151,9 @@ const char* commandHelpText() {
            "  route           planned route and distance\n"
            "  position        latest accepted UWB position\n"
            "  destination <n> set destination node\n"
-           "  start           start/resume navigation to the held destination\n"
+           "  arm             arm navigation for 5 seconds (healthy encoders required)\n"
+           "  start           explicitly start the selected destination after arm\n"
+           "  pause/resume    pause/resume the current distance instruction\n"
            "  stop            stop and keep the destination\n"
            "  cancel          cancel navigation and clear the destination\n"
            "  estop           software emergency stop\n"
@@ -273,6 +277,10 @@ bool parseCommand(const char* line, ParsedCommand& out) {
         out.kind = CommandKind::DESTINATION;
     } else if (equalsIgnoreCase(verb, "start", 5)) {
         out.kind = CommandKind::START;
+    } else if (equalsIgnoreCase(verb, "arm", 3)) {
+        out.kind = CommandKind::ARM;
+    } else if (equalsIgnoreCase(verb, "pause", 5)) {
+        out.kind = CommandKind::PAUSE;
     } else if (equalsIgnoreCase(verb, "stop", 4)) {
         out.kind = CommandKind::STOP;
     } else if (equalsIgnoreCase(verb, "cancel", 6)) {

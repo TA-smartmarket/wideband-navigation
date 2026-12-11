@@ -1,5 +1,11 @@
 # Data Contracts
 
+The additive distance-execution protocol is documented in
+[DISTANCE_NAVIGATION.md](DISTANCE_NAVIGATION.md#communication). Physical destination
+selection no longer authorizes movement: ARM and explicit START are required.
+`real_uwb` also applies bounded x/y correction to odometry after validation;
+heading and wheel displacement remain encoder-derived.
+
 Three JSON documents define every interface in this project: the **position**
 sample the navigation system consumes, the **telemetry** it publishes, and the
 **configuration** files it loads. Each is validated at runtime, and each is
@@ -53,6 +59,18 @@ and simulator report.
 | 6 | `quality < position.minimum_quality` (default 0.60) | `LOW_QUALITY` |
 | 7 | outside the map rectangle by more than `map_margin_m` | `OUT_OF_MAP_BOUNDS` |
 | 8 | timestamp zero, or older than `stale_sample_ms` | `STALE_TIMESTAMP` |
+
+The validator also rejects timestamps from the future and quality above 1.
+The FSM rejects duplicate or decreasing sample timestamps; delivery does not
+refresh the age of an old measurement. Timestamps must use the receiver's
+monotonic time base (ESP32 uptime on hardware). External UWB adapters must
+synchronise clocks rather than substitute an epoch timestamp. The mock serial
+generator anchors its timestamps to the ESP32 telemetry clock before sending.
+
+Numeric overflow, fractional integer fields, truncated ID strings and embedded
+NUL characters are rejected rather than silently converted into valid values.
+An overflowing serial line is discarded through its delimiter, including when
+the line arrives across several transport reads.
 
 Rejected samples increment `invalid_sample_count`; they do **not** by themselves
 change the navigation state. If rejections continue, the position ages out and
@@ -198,11 +216,12 @@ discover its absolute starting position or heading.
 `encoder_odometry` navigates from AS5600 odometry. In `real_uwb` mode the
 firmware still navigates from AS5600 odometry and compares it with a fresh,
 validated UWB fix. A stale/invalid fix, unhealthy encoder, or position gap over
-0.50 m removes motor permission and latches E-stop while navigating. The
+0.50 m removes motor permission and latches a protective FAULT_STOP while navigating. The
 separate `position_verification` telemetry packet reports `verified`,
 `source_mode`, `uwb_valid`, `uwb_position`, `uwb_quality`, `disagreement_m`, and `uwb_age_ms`. Two disagreeing
 sensors cannot establish which one is wrong; an operator must inspect the
-placement/calibration and explicitly reset E-stop before a new start.
+placement/calibration and acknowledge the fault with STOP before a new ARM/START.
+An operator-commanded E-stop remains separately latched until an explicit reset.
 
 ### Wheel-control telemetry
 
@@ -214,6 +233,27 @@ STEP pulse counts, deadline misses, `pose_reset_count`, and `odometry_pose`. The
 
 The dashboard merges this packet into its current hardware view but records the
 original packet unchanged in JSONL experiment logs.
+
+STEP counts now come from the ISR's unsigned 32-bit per-axis pulse counters
+(since boot, wrapping at 2^32), not the motion profile prediction. They still
+measure commands, not wheel travel. Encoder wheel revolutions remain the source
+for odometry. A gap allowing half a sensor revolution at configured maximum RPM
+cannot be unwrapped uniquely: encoder tracking becomes unhealthy until reset.
+After such a gap, stop and zero the encoder, then re-establish the physical pose.
+The dashboard expires wheel/UWB/navigation streams independently after 1.5 s;
+fresh ACKs or another telemetry stream do not validate an old sensor pose.
+
+`encoder_diagnostics.left_read` and `right_read` distinguish acquisition from
+tracking. Each has `raw_angle` (latest complete I2C read, counts0–4095),
+`timestamp_us` (that read's sample time), `ok` (this cycle completed the status
+and angle transactions), and `accepted` (this cycle was also accepted for
+tracking). If `ok=false`, the raw value/timestamp are retained historical data.
+If `ok=true, accepted=false`, acquisition succeeded but magnet validity or
+tracking checks rejected the sample. `left.raw_angle` / `right.raw_angle` and
+the existing `left_timestamp_us` / `right_timestamp_us` remain the last accepted
+tracker sample; they must not be presented as fresh acquisition after rejection.
+Magnet validity failures increment rejected samples, not I2C communication
+failures. Rejected data never updates encoder displacement or odometry.
 
 JSON position lines are never mistaken for commands (they start with `{`, or are
 explicitly prefixed `POS:`). A malformed command argument is reported, not
@@ -426,3 +466,33 @@ file, so `results/` is authoritative if the two ever disagree.
 
 Regenerate with `python scripts/generate_route_fixtures.py` and
 `python scripts/generate_test_data.py`; verify with `--check`.
+
+
+## Calibration extension
+
+The existing protocol v1 transport accepts `calibration.arm` (`confirmed: true`),
+`calibration.move` (`left_m`, `right_m`, `speed_mps`) and `calibration.heartbeat`.
+A move needs a fresh successful arm, healthy AS5600s, watchdog, stationary
+starting state and no navigation/manual owner. Wheel distance is bounded to
++/-3 m, speed to .005?.15 m/s; heartbeat expiry is 350 ms. Stop and E-stop retain
+priority. Relative 360-degree turns are wheel-distance commands and are not wrapped.
+
+`geometry.set` carries `left_diameter_m`, `right_diameter_m`, `effective_track_m`.
+`geometry.replace` carries the full named `geometry` object. Application is
+stationary-only, owned by the wheel task, and resets control integrators.
+`config.get` returns schema 2 with geometry, firmware version and enabled
+encoder/watchdog/NVS capabilities. `config.save` remains explicit.
+Read-back also exposes `left_motor_invert`, `right_motor_invert`,
+`left_encoder_invert`, and `right_encoder_invert` as booleans so commissioning
+can verify the effective polarity, including any persisted overrides.
+`left_step_pin`, `right_step_pin`, `left_encoder_sda`, and `right_encoder_sda`
+identify the compiled wheel-channel mapping; their values come from `pin_config.hpp`.
+NVS schema 2 uses namespace `trolley-cal-v2`, with CRC, last-good backup and exact read-back.
+The old namespace is preserved but not automatically imported.
+
+`wheel_telemetry` includes `continuous_heading_rad` and `calibration` with numeric
+state (0 disarmed, 1 armed, 2 driving, 3 settling, 4 complete, 5 fault, 6 E-stop),
+left/right remaining metres and fault text. The dashboard retains a distinct
+`wheel_timestamp_ms` when merging packets so navigation messages cannot make
+an old wheel sample look new. The serial command buffer is now 1536 bytes to
+hold complete geometry; overflowing lines still discard through the delimiter.

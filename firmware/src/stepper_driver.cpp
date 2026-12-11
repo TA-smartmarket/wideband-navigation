@@ -3,8 +3,8 @@
 #include "navigation/geometry.hpp"
 #include "navigation/logging.hpp"
 
-#include <cmath>
 #include <driver/gpio.h>
+#include <cmath>
 
 namespace firmware {
 
@@ -20,10 +20,9 @@ float clampCommand(float value) {
 }
 }  // namespace
 
-bool StepperMotorDriver::begin(const nav::StepperConfig& left_config,
-                               const nav::StepperConfig& right_config,
-                               float wheel_base_m, float max_wheel_speed_mps,
-                               const StepperPins& left_pins, const StepperPins& right_pins) {
+bool StepperMotorDriver::begin(const nav::StepperConfig& left_config, const nav::StepperConfig& right_config,
+                               float wheel_base_m, float max_wheel_speed_mps, const StepperPins& left_pins,
+                               const StepperPins& right_pins) {
     left_pins_ = left_pins;
     right_pins_ = right_pins;
 
@@ -54,9 +53,8 @@ bool StepperMotorDriver::begin(const nav::StepperConfig& left_config,
     NAV_LOG_WARN(kTag, "STEP timer disabled: monitor-only build; TB6600 outputs remain inhibited");
 #endif
 
-    NAV_LOG_INFO(kTag, "TB6600 step/dir ready: L(step=%d dir=%d en=%d) R(step=%d dir=%d en=%d)",
-                 left_pins_.step, left_pins_.dir, left_pins_.enable,
-                 right_pins_.step, right_pins_.dir, right_pins_.enable);
+    NAV_LOG_INFO(kTag, "TB6600 step/dir ready: L(step=%d dir=%d en=%d) R(step=%d dir=%d en=%d)", left_pins_.step,
+                 left_pins_.dir, left_pins_.enable, right_pins_.step, right_pins_.dir, right_pins_.enable);
     NAV_LOG_INFO(kTag, "microsteps=%ld, steps/rev=%ld, steps/m=%.1f, max rate=%.0f Hz",
                  static_cast<long>(nav::effectiveMicrosteps(left_config)),
                  static_cast<long>(nav::stepsPerRevolution(left_config)),
@@ -76,8 +74,7 @@ void StepperMotorDriver::startPulseTimer() {
     // next lowers it.
     constexpr uint32_t kTimerCounterHz = 1000000u;
     constexpr uint32_t kInterruptRateHz = kStepperTimerBaseHz * 2u;
-    static_assert(kTimerCounterHz % kInterruptRateHz == 0,
-                  "STEP timer period must be an integer number of ticks");
+    static_assert(kTimerCounterHz % kInterruptRateHz == 0, "STEP timer period must be an integer number of ticks");
     constexpr uint64_t kAlarmTicks = kTimerCounterHz / kInterruptRateHz;
 
     pulse_timer_ = timerBegin(/*timer=*/0, /*divider=*/80, /*countUp=*/true);
@@ -99,7 +96,8 @@ void IRAM_ATTR StepperMotorDriver::timerThunk() {
 }
 
 void IRAM_ATTR StepperMotorDriver::onTimerTick() {
-    if (!enabled_) return;
+    if (!enabled_)
+        return;
     // The 40 kHz interrupt alternates between a rising-edge scheduling slot
     // and a falling-edge slot. This guarantees a fixed 25 us HIGH pulse and a
     // 20 kHz maximum pulse rate without emitting 50 ms batches.
@@ -124,8 +122,7 @@ void IRAM_ATTR StepperMotorDriver::onTimerTick() {
     portENTER_CRITICAL_ISR(&pulse_mux_);
     if (drivers_energised_ && left_rate_millihz_ > 0) {
         if (!left_direction_ready_) {
-            gpio_set_level(static_cast<gpio_num_t>(left_pins_.dir),
-                           left_pending_direction_ > 0 ? 1 : 0);
+            gpio_set_level(static_cast<gpio_num_t>(left_pins_.dir), left_pending_direction_ > 0 ? 1 : 0);
             left_direction_ready_ = true;
             left_phase_millihz_ = 0;
         } else {
@@ -141,8 +138,7 @@ void IRAM_ATTR StepperMotorDriver::onTimerTick() {
     }
     if (drivers_energised_ && right_rate_millihz_ > 0) {
         if (!right_direction_ready_) {
-            gpio_set_level(static_cast<gpio_num_t>(right_pins_.dir),
-                           right_pending_direction_ > 0 ? 1 : 0);
+            gpio_set_level(static_cast<gpio_num_t>(right_pins_.dir), right_pending_direction_ > 0 ? 1 : 0);
             right_direction_ready_ = true;
             right_phase_millihz_ = 0;
         } else {
@@ -171,14 +167,15 @@ void IRAM_ATTR StepperMotorDriver::onTimerTick() {
 }
 
 void StepperMotorDriver::planPulseGenerator(float dt_s) {
-    if (!enabled_ || !nav::isFinite(dt_s) || dt_s <= 0.0f) return;
+    if (!enabled_ || !nav::isFinite(dt_s) || dt_s <= 0.0f)
+        return;
     (void)drive_.left().advance(dt_s);
     (void)drive_.right().advance(dt_s);
     const auto rateMilliHz = [](float rate_hz) -> uint32_t {
         const float magnitude = std::fabs(rate_hz);
-        if (!nav::isFinite(magnitude) || magnitude <= 0.0f) return 0;
-        const float bounded = nav::clampf(
-            magnitude, 0.0f, static_cast<float>(kStepperTimerBaseHz));
+        if (!nav::isFinite(magnitude) || magnitude <= 0.0f)
+            return 0;
+        const float bounded = nav::clampf(magnitude, 0.0f, static_cast<float>(kStepperTimerBaseHz));
         return static_cast<uint32_t>(bounded * 1000.0f + 0.5f);
     };
     const int8_t left_direction = static_cast<int8_t>(drive_.left().direction());
@@ -203,8 +200,7 @@ void StepperMotorDriver::setEnabled(bool enable) {
     if (!enabled_) {
         return;
     }
-    const int level = enable ? (kStepperEnableActiveLow ? LOW : HIGH)
-                             : (kStepperEnableActiveLow ? HIGH : LOW);
+    const int level = enable ? (kStepperEnableActiveLow ? LOW : HIGH) : (kStepperEnableActiveLow ? HIGH : LOW);
     digitalWrite(left_pins_.enable, level);
     digitalWrite(right_pins_.enable, level);
     drivers_energised_ = enable;
@@ -219,8 +215,12 @@ void StepperMotorDriver::applyCommand(float command, nav::StepperAxis& axis) {
     axis.setTargetRateHz(nav::wheelVelocityToStepRate(wheel_speed_mps, axis.config()));
 }
 
-void StepperMotorDriver::setLeft(float command) { applyCommand(command, drive_.left()); }
-void StepperMotorDriver::setRight(float command) { applyCommand(command, drive_.right()); }
+void StepperMotorDriver::setLeft(float command) {
+    applyCommand(command, drive_.left());
+}
+void StepperMotorDriver::setRight(float command) {
+    applyCommand(command, drive_.right());
+}
 
 void StepperMotorDriver::setBoth(float left, float right) {
     setLeft(left);
@@ -254,9 +254,9 @@ void StepperMotorDriver::stop() {
 }
 
 void StepperMotorDriver::emergencyStop() {
-    drive_.left().setTargetRateHz(0.0f);
-    drive_.right().setTargetRateHz(0.0f);
     setEnabled(false);
+    drive_.left().halt();
+    drive_.right().halt();
     digitalWrite(left_pins_.step, LOW);
     digitalWrite(right_pins_.step, LOW);
     portENTER_CRITICAL(&pulse_mux_);
@@ -308,14 +308,16 @@ uint64_t StepperMotorDriver::totalPulses() const {
 
 bool StepperMotorDriver::idle() const {
     return drive_.left().currentRateHz() == 0.0f && drive_.right().currentRateHz() == 0.0f &&
-           drive_.left().targetRateHz() == 0.0f && drive_.right().targetRateHz() == 0.0f &&
-           !drive_.left().moving() && !drive_.right().moving();
+           drive_.left().targetRateHz() == 0.0f && drive_.right().targetRateHz() == 0.0f && !drive_.left().moving() &&
+           !drive_.right().moving();
 }
 
 bool StepperMotorDriver::servicePulseGenerator() {
     return pulse_high_;
 }
 
-StepperMotorDriver* stepperDriver() { return g_stepper; }
+StepperMotorDriver* stepperDriver() {
+    return g_stepper;
+}
 
 }  // namespace firmware

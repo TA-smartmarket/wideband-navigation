@@ -12,6 +12,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include <WiFiClient.h>
 
 #include "app_config.hpp"
 #include "navigation/position_provider.hpp"
@@ -64,6 +65,7 @@ private:
     nav::RemotePositionProvider parser_;
     bool wifi_connected_{false};
     void* client_ = nullptr;   // PubSubClient* (opaque here to keep the header light)
+    WiFiClient transport_{};
 };
 
 }  // namespace firmware

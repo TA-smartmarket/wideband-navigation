@@ -7,6 +7,9 @@ import argparse
 import json
 import re
 import sys
+import hashlib
+import subprocess
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -42,7 +45,8 @@ def decode_line(raw: bytes) -> tuple[str, dict[str, Any] | None]:
     text = raw.decode("utf-8", errors="replace").rstrip("\r\n")
     try:
         candidate = json.loads(text)
-    except json.JSONDecodeError:
+        json.dumps(candidate, allow_nan=False)
+    except ValueError:
         return text, None
     return text, candidate if isinstance(candidate, dict) else None
 
@@ -52,8 +56,15 @@ def main() -> int:
     parser.add_argument("--port", required=True, help="serial port, e.g. COM5")
     parser.add_argument("--baud", type=int, default=115200)
     parser.add_argument("--label", default="hardware_run", help="short experiment name")
+    parser.add_argument("--experiment", type=Path, help="JSON experiment metadata (see docs/journal_experiments.md)")
     parser.add_argument("--command", action="append", default=[], help="line to send after the port opens; repeatable")
     args = parser.parse_args()
+    experiment = {}
+    if args.experiment:
+        experiment = json.loads(args.experiment.read_text(encoding="utf-8"))
+        if not isinstance(experiment, dict):
+            parser.error("experiment metadata must be a JSON object")
+        json.dumps(experiment, allow_nan=False)
 
     try:
         import serial  # type: ignore[import-not-found]
@@ -75,14 +86,29 @@ def main() -> int:
         "received_lines": 0,
         "json_packets": 0,
         "non_json_lines": 0,
+        "experiment": experiment,
+        "data_origin": experiment.get("data_origin", "unverified_serial"),
+        "repository_files": {},
     }
+    for name in ("config/map.json", "config/graph.json", "config/navigation.json", "platformio.ini"):
+        data = (ROOT / name).read_bytes()
+        target = session / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        manifest["repository_files"][name] = hashlib.sha256(data).hexdigest()
+    for key, command in (("git_commit", ["git", "rev-parse", "HEAD"]),
+                         ("git_status", ["git", "status", "--porcelain"])):
+        try:
+            manifest[key] = subprocess.check_output(command, cwd=ROOT, text=True, stderr=subprocess.DEVNULL).strip()
+        except (OSError, subprocess.CalledProcessError):
+            manifest[key] = None
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"Recording hardware serial to {session}")
 
     try:
         with (
             serial.Serial(args.port, baudrate=args.baud, timeout=0.25, write_timeout=1) as device,
-            (session / "raw_serial.log").open("w", encoding="utf-8", newline="\n") as raw_log,
+            (session / "raw_serial.log").open("wb") as raw_log,
             (session / "packets.jsonl").open("w", encoding="utf-8", newline="\n") as packets,
         ):
             for command in args.command:
@@ -90,15 +116,21 @@ def main() -> int:
                 device.write(line.encode("utf-8"))
                 packets.write(json.dumps({"captured_at": utc_now(), "direction": "tx", "raw": command}) + "\n")
             device.flush()
+            pending = bytearray()
             while True:
                 incoming = device.readline()
                 if not incoming:
                     continue
-                captured_at = utc_now()
-                raw_log.write(incoming.decode("utf-8", errors="replace"))
+                raw_log.write(incoming)
                 raw_log.flush()
-                text, packet = decode_line(incoming)
-                entry: dict[str, Any] = {"captured_at": captured_at, "direction": "rx", "raw": text}
+                pending.extend(incoming)
+                if not pending.endswith(b"\n"):
+                    if len(pending) > 1048576:
+                        raise ValueError("serial line exceeds 1 MiB; raw bytes preserved")
+                    continue
+                text, packet = decode_line(bytes(pending))
+                pending.clear()
+                entry: dict[str, Any] = {"captured_at": utc_now(), "captured_monotonic_ns": time.monotonic_ns(), "direction": "rx", "raw": text}
                 if packet is not None:
                     entry["packet"] = packet
                     manifest["json_packets"] += 1
@@ -107,7 +139,8 @@ def main() -> int:
                 manifest["received_lines"] += 1
                 packets.write(json.dumps(entry, allow_nan=False) + "\n")
                 packets.flush()
-                print(text)
+                encoding = sys.stdout.encoding or "utf-8"
+                print(text.encode(encoding, errors="backslashreplace").decode(encoding))
     except KeyboardInterrupt:
         print("\nCapture stopped by operator.")
         return_code = 0
@@ -118,6 +151,16 @@ def main() -> int:
         return_code = 0
     finally:
         manifest["ended_at"] = utc_now()
+        manifest["capture_exit_code"] = return_code
+        manifest["sha256"] = {}
+        for name in ("raw_serial.log", "packets.jsonl"):
+            path = session / name
+            if path.exists():
+                digest = hashlib.sha256()
+                with path.open("rb") as handle:
+                    for chunk in iter(lambda: handle.read(65536), b""):
+                        digest.update(chunk)
+                manifest["sha256"][name] = digest.hexdigest()
         manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         print(f"Session saved: {session}")
     return return_code

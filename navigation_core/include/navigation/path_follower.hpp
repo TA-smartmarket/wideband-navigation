@@ -100,6 +100,7 @@ public:
     /// Apply an explicit heading from encoder odometry or a future validated
     /// pose provider. This bypasses position-difference heading estimation.
     void setMeasuredHeading(float heading_rad);
+    void clearMeasuredHeading() { measured_heading_active_ = false; }
     /// Apply bounded runtime heading gains and reset controller history to
     /// prevent an integral/derivative jump during live tuning.
     bool setHeadingPidGains(float kp, float ki, float kd);
@@ -149,6 +150,7 @@ private:
     Position2D previous_position_{};
     bool has_previous_position_{false};
     bool has_heading_{false};
+    bool measured_heading_active_{false};
     float heading_rad_{0.0f};
     uint32_t heading_update_count_{0};
     /// Seconds since the last position-derived heading correction (the

@@ -32,6 +32,7 @@ const char* builtinGraphJson();
 
 /// The default navigation parameters (mirrors config/navigation.json).
 const char* builtinNavigationJson();
+const char* builtinSceneJson();
 
 /// Everything the tasks share.
 struct FirmwareContext {
@@ -58,10 +59,21 @@ struct FirmwareContext {
     volatile bool command_estop{false};
     volatile bool command_clear_estop{false};
     volatile bool command_replan{false};
+    volatile int command_execution{0}; // 1 arm, 2 start, 3 pause, 4 resume
+    uint32_t boot_id{0};
+    uint32_t map_signature{0};
+    uint64_t last_execution_command_id{0};
+    volatile uint64_t execution_valid_until_ms{0};
+    portMUX_TYPE motion_config_mux = portMUX_INITIALIZER_UNLOCKED;
+    nav::MotionConfig requested_motion{};
+    nav::MotionExecutionConfig requested_execution{};
+    bool motion_config_pending{false};
     volatile int command_destination{-1};
     volatile int command_position_source{-1};
     volatile bool command_encoder_zero{false};
     volatile bool command_set_pose{false};
+    bool pose_initialized{false};
+    uint32_t pending_pose_reset_count{UINT32_MAX};
     volatile bool command_manual_update{false};
     volatile float command_pose_x_m{0.0f};
     volatile float command_pose_y_m{0.0f};

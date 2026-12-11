@@ -15,6 +15,7 @@ faithful behavioural model rather than a reimplementation.
 
 from __future__ import annotations
 
+import json
 import math
 import random
 from dataclasses import dataclass, field
@@ -77,7 +78,10 @@ class SimulationEngine:
                  run_index: int = 1,
                  position_source=None,
                  map_dims_override: tuple[float, float] | None = None,
-                 scene_json_override: str | None = None):
+                 scene_json_override: str | None = None,
+                 encoder_navigation: bool = False):
+        self.encoder_navigation = encoder_navigation
+        self._encoder_start_pending = encoder_navigation
         self.config = config or load_simulator_config()
         self.scenario = scenario
         self.run_index = run_index
@@ -95,6 +99,15 @@ class SimulationEngine:
 
         self.graph_json = self._prepare_graph()
         self.navigation_config_json = self._prepare_navigation_config()
+        self.encoder_config = json.loads(self.navigation_config_json).get("encoders", {})
+        self.trolley_geometry = json.loads(self.navigation_config_json).get("geometry", {})
+        if self.encoder_navigation:
+            drive = json.loads(self.navigation_config_json).get("robot", {})
+            self.config.physics.motor_deadband_command = drive.get("motor_deadband_mps",.005) / self.config.physics.max_wheel_speed_mps
+        if self.trolley_geometry:
+            self.config.physics.wheel_base_m = self.trolley_geometry["drive_track_width_m"]
+            self.config.physics.wheel_radius_m = self.trolley_geometry["nominal_wheel_diameter_m"] / 2
+
 
         scene_json = scene_json_override
         if scene_json is None and self.config.scene_path:
@@ -103,7 +116,7 @@ class SimulationEngine:
         self.core = NavigationCore(
             self.graph_json, self.navigation_config_json,
             scene_json=scene_json,
-            obstacle_clearance_m=self.config.obstacle_clearance_m,
+            obstacle_clearance_m=0.0 if self.encoder_navigation else self.config.obstacle_clearance_m,
         )
 
         # Optional stepper drivetrain: the plant then drives its wheels through the
@@ -209,6 +222,12 @@ class SimulationEngine:
         import json
 
         document = json.loads(base_path.read_text(encoding="utf-8")) if base_path.is_file() else {}
+        # Keep the existing UWB fault suite; --encoder selects the hardware executor.
+        document.setdefault("execution", {})["enabled"] = self.encoder_navigation
+        if self.encoder_navigation:
+            document.setdefault("odometry", {})["initial_pose"] = {
+                "x_m": self.scenario.start_x_m, "y_m": self.scenario.start_y_m,
+                "heading_rad": self.scenario.start_theta_rad}
         for section, values in self.scenario.navigation_overrides.items():
             target = document.setdefault(section, {})
             if isinstance(values, dict):
@@ -336,10 +355,25 @@ class SimulationEngine:
 
     def set_destination(self, node_id: int) -> bool:
         accepted = self.core.request_destination(node_id)
+        if self.encoder_navigation and accepted:
+            self._encoder_start_pending = True
         self.state.notes.append(
             f"destination {'accepted' if accepted else 'rejected'}: node {node_id}"
         )
         return accepted
+
+    def begin_encoder_mission(self, node_id: int, speed_mps: float) -> bool:
+        """Reuse measured pose and encoder totals for the next dashboard mission."""
+        if not self.encoder_navigation or not self.core.set_cruise_speed(speed_mps):
+            return False
+        if not self.set_destination(node_id):
+            return False
+        self.scenario.destination_node = node_id
+        self.scenario.timeout_s = self.state.sim_time_s + 600
+        self.state.finished = False
+        self.state.running = True
+        self._settling = False
+        return True
 
     def replan(self) -> None:
         self.core.request_replan()
@@ -491,7 +525,23 @@ class SimulationEngine:
                 sample = _rebase_sample(sample, now_ms)
         else:
             sample = self.uwb.poll(self.plant.state.x_m, self.plant.state.y_m, now_ms)
-        if sample is not None:
+        if self.encoder_navigation:
+            p = self.plant.state
+            g = self.trolley_geometry
+            raw = []
+            for side, distance in (("left", p.left_distance_m), ("right", p.right_distance_m)):
+                encoder = {**self.encoder_config.get("common", {}), **self.encoder_config.get(side, {})}
+                counts = encoder.get("counts_per_revolution", 4096)
+                direction = -1 if encoder.get("invert_direction", False) else 1
+                # Generate sensor-space counts; the shared tracker applies calibration once.
+                raw.append(round(direction * distance / (math.pi*g[f"{side}_effective_diameter_m"])
+                                 * encoder.get("sensor_to_wheel_ratio", 1.0) * counts) % counts)
+            left, right = raw
+            self.core.submit_encoders(left, right, now_ms*1000)
+            if self._encoder_start_pending and self.core.arm(now_ms):
+                self.core.start()
+                self._encoder_start_pending = False
+        if sample is not None and not self.encoder_navigation:
             self._last_sample = sample
             self._samples_submitted += 1
             status = self.core.submit_position(

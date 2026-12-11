@@ -3,7 +3,7 @@
 
 This command deliberately distinguishes unavailable tooling from a passing test.
 It rebuilds the C++ core, verifies its provenance, then exercises native tests,
-the route oracle, dashboard models, simulator scenarios, and both firmware
+the route oracle, dashboard models, simulator scenarios, and three firmware
 images. Physical-board checks remain outside this command.
 """
 
@@ -60,8 +60,10 @@ def main() -> int:
                         "duration_s": 0, "output_tail": "PlatformIO CLI unavailable"})
     for name, command in [
         ("Dijkstra Bellman-Ford oracle", [sys.executable, "scripts/benchmark_navigation.py", "--iterations", "100"]),
-        ("dashboard model tests", [sys.executable, "-m", "unittest", "dashboard.test_models"]),
+        ("dashboard tests", [sys.executable, "-m", "unittest", "discover", "-s", "dashboard", "-p", "test_*.py"]),
         ("dashboard JavaScript syntax", ["node", "--check", "dashboard/static/app.js"]),
+        ("dashboard keyboard safety", ["node", "--test", "dashboard/test_controls.cjs"]),
+        ("simulator metric regression", [sys.executable, "-m", "unittest", "simulator.test_metrics"]),
         ("simulator scenarios", [sys.executable, "simulator/main.py", "--headless", "--all"]),
     ]:
         results.append(run(name, command, env))
@@ -69,11 +71,13 @@ def main() -> int:
         if pio:
             results.append(run("ESP32-S3 production build", [pio, "run", "-e", "esp32-s3-devkitc-1"], env))
             results.append(run("ESP32-S3 mock build", [pio, "run", "-e", "esp32-s3-devkitc-1-mock"], env))
+            results.append(run("ESP32-S3 closed-loop branches (no bench overrides)",
+                               [pio, "run", "-e", "esp32-s3-closed-loop-check"], env))
         else:
             results.append({"name": "firmware builds", "returncode": 127,
                             "duration_s": 0, "output_tail": "PlatformIO CLI unavailable"})
     failures = [result for result in results if result["returncode"] != 0]
-    skipped = 2 if args.skip_firmware else 0
+    skipped = 3 if args.skip_firmware else 0
     revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True,
                               text=True).stdout.strip()
     report = {"source_revision": revision, "generated_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

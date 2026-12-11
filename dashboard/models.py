@@ -18,7 +18,7 @@ class ValidationError(ValueError):
     """A configuration or command violates a dashboard safety constraint."""
 
 
-_native_planner_lock = threading.Lock()
+native_planner_lock = threading.Lock()
 
 
 def finite_positive(value: Any, name: str) -> float:
@@ -362,7 +362,7 @@ def plan_route(graph: dict[str, Any], scene: dict[str, Any], start: int, destina
             "height_m", max(1.0, max(position[1] for position in positions.values())))))
         room.setdefault("height", 2.7)
         scene_json = json.dumps(native_scene, allow_nan=False, separators=(",", ":"))
-        with _native_planner_lock:
+        with native_planner_lock:
             # The session is needed only to own the already-loaded C ABI.  The
             # standalone query below receives the exact graph and scene; do not
             # bind the editable room to NavigationConfig's development map.
@@ -374,6 +374,28 @@ def plan_route(graph: dict[str, Any], scene: dict[str, Any], start: int, destina
     if not nodes:
         raise ValidationError("destination is unreachable with current obstacles")
     return Route(nodes, distance)
+
+
+def plan_motion_route(graph: dict, scene: dict, config: dict, start: int,
+                      destination: int, heading_rad: float = 0.0,
+                      position: tuple[float,float] | None = None) -> dict:
+    from simulator.smart_trolley_sim.native_core import NavigationCore
+    heading_rad = finite_number(heading_rad, "initial heading")
+    with native_planner_lock:
+        with NavigationCore(json.dumps(graph, allow_nan=False), json.dumps(config, allow_nan=False),
+                            scene_json=json.dumps(scene, allow_nan=False)) as core:
+            result=core.motion_plan(start, destination, heading_rad, position)
+    result["map_signature"]=map_signature(graph,scene)
+    return result
+
+
+def map_signature(graph: dict, scene: dict) -> int:
+    import ctypes
+    from simulator.smart_trolley_sim.native_core import load_library
+    function=load_library().nav_map_signature
+    function.argtypes=[ctypes.c_char_p,ctypes.c_char_p]
+    function.restype=ctypes.c_uint32
+    return int(function(json.dumps(graph,allow_nan=False).encode(),json.dumps(scene,allow_nan=False).encode()))
 
 
 def validate_pid_gains(kp: Any, ki: Any, kd: Any) -> tuple[float, float, float]:

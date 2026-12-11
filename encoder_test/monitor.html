@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="id">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tes Encoder Kiri / Kanan</title>
+<style>
+body{font:16px system-ui,sans-serif;background:#eef2f6;color:#182b40;margin:0;padding:24px;max-width:1200px;margin:auto}
+h1{margin:0 0 8px;font-size:28px}p{line-height:1.5}.cards{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+article{background:white;border:2px solid #ccd5e0;border-radius:16px;padding:22px}h2{margin:0 0 12px}
+.status{font-size:22px;font-weight:750;color:#805600;margin-bottom:16px}.good{color:#14732b}.bad{color:#b51c28}
+dl{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0}dt{color:#506278}dd{margin:0;font-variant-numeric:tabular-nums;font-weight:650}
+.note{padding:14px;background:#fff4cf;border-radius:10px}.log{overflow-wrap:anywhere;font-size:14px}
+button{font:inherit;border:0;border-radius:9px;background:#154b80;color:white;padding:12px 18px;cursor:pointer;margin-top:18px}
+button:disabled{opacity:.5;cursor:default}@media(max-width:720px){.cards{grid-template-columns:1fr}body{padding:14px}}
+</style>
+<h1>Tes Encoder KIRI / KANAN</h1>
+<p>Matikan daya driver motor, biarkan USB ESP32 menyala. Putar satu roda dengan tangan untuk memeriksa pembacaannya.</p>
+<div class="cards" id="cards"></div>
+<button id="zero" disabled>Nolkan hitungan dan penghitung gangguan</button>
+<button id="stop">Hentikan monitor &amp; rekaman</button>
+<p id="info" role="status">Menghubungkan monitor…</p>
+<p class="log">Folder rekaman: <strong id="folder">—</strong></p>
+<p class="note">Peringatan magnet tetap menampilkan sudut mentah. Hitungan putaran hanya mengakumulasi sampel dengan medan baik, sehingga gerak saat gangguan bisa hilang. Arah tanda belum dikalibrasi ke arah maju roda.</p>
+<p>CSV dan raw_serial.log disimpan otomatis. Gunakan tombol <strong>Hentikan monitor &amp; rekaman</strong> atau Ctrl+C di terminal. Menutup tab browser saja tidak membebaskan COM9.</p>
+<script>
+const sides=['KIRI','KANAN'];
+const fields=[['angle_deg','Sudut mentah (deg)'],['raw','Raw (0–4095)'],['status','Status register'],['bits','MD / ML / MH'],['agc','AGC'],['magnitude','Magnitude'],['rpm','RPM per sampel'],['counts','Counts'],['revs','Putaran poros sensor'],['i2c_errors','Gagal pembacaan I2C'],['weak_samples','Sampel magnet lemah'],['strong_samples','Sampel magnet kuat'],['missing_samples','Sampel magnet hilang'],['gaps','Jeda sampel >100 ms'],['fresh','Kesegaran data']];
+for(const side of sides){
+ const article=document.createElement('article');
+ article.innerHTML=`<h2>${side}</h2><div class="status" id="${side}-condition">MENUNGGU DATA</div><dl>${fields.map(([key,label])=>`<dt>${label}</dt><dd id="${side}-${key}">—</dd>`).join('')}</dl>`;
+ document.querySelector('#cards').append(article);
+}
+document.querySelector('#zero').onclick=async()=>{
+ try{const response=await fetch('/api/zero',{method:'POST'});if(!response.ok)throw Error('Reset gagal');}
+ catch(error){document.querySelector('#info').textContent=error.message;}
+};
+document.querySelector('#stop').onclick=async()=>{
+ try{const response=await fetch('/api/stop',{method:'POST'});if(!response.ok)throw Error('Gagal menghentikan monitor');document.querySelector('#info').textContent='Monitor dihentikan. Rekaman tersimpan. Jalankan buka_monitor.bat untuk mulai lagi.';}
+ catch(error){document.querySelector('#info').textContent=error.message;}
+};
+async function refresh(){
+ try{
+  const response=await fetch('/api/state');if(!response.ok)throw Error('Monitor tidak merespons');
+  const data=await response.json();
+  document.querySelector('#info').textContent=data.info;
+  document.querySelector('#folder').textContent=data.folder;
+  document.querySelector('#zero').disabled=!data.connected;
+  for(const side of sides){
+   const row=data.rows[side], badge=document.getElementById(`${side}-condition`);
+   if(!row){badge.textContent=data.connected?'MENUNGGU DATA ENCODER':'SERIAL TERPUTUS';badge.className='status bad';continue;}
+   const fresh=data.connected&&row.age_s<1.5;
+   const good=fresh&&row.read_ok==='1'&&row.condition==='OK';
+   badge.textContent=fresh?row.condition.replaceAll('_',' '):'DATA TERPUTUS';
+   badge.className='status '+(good?'good':'bad');
+   const values={...row,status:'0x'+Number(row.status).toString(16).padStart(2,'0'),bits:`${row.md} / ${row.ml} / ${row.mh}`,rpm:good?row.rpm:'INVALID',fresh:fresh&&row.read_ok==='1'?'TERBARU':'LAMA — jangan dipakai'};
+   for(const [key] of fields)document.getElementById(`${side}-${key}`).textContent=values[key];
+  }
+ }catch(error){
+  document.querySelector('#info').textContent='Monitor terputus: '+error.message;
+  document.querySelector('#zero').disabled=true;
+  for(const side of sides){const badge=document.getElementById(`${side}-condition`);badge.textContent='MONITOR TERPUTUS';badge.className='status bad';}
+ }finally{setTimeout(refresh,150);}
+}
+refresh();
+</script>
+</html>

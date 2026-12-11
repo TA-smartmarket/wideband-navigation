@@ -27,6 +27,8 @@ class TrolleyState:
     commanded_left: float = 0.0
     commanded_right: float = 0.0
     distance_travelled_m: float = 0.0
+    left_distance_m: float = 0.0
+    right_distance_m: float = 0.0
 
     @property
     def linear_velocity_mps(self) -> float:
@@ -151,6 +153,8 @@ class TrolleyPlant:
         state.y_m += v * math.sin(theta_mid) * dt_s
         state.theta_rad = _normalize_angle(state.theta_rad + omega * dt_s)
         state.distance_travelled_m += abs(v) * dt_s
+        state.left_distance_m += state.left_wheel_mps * dt_s
+        state.right_distance_m += state.right_wheel_mps * dt_s
         return state
 
     def brake(self, dt_s: float) -> TrolleyState:

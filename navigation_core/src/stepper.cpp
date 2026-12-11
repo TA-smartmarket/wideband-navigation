@@ -124,6 +124,16 @@ void StepperAxis::configure(const StepperConfig& config) {
     reset();
 }
 
+void StepperAxis::halt() {
+    mode_ = StepperMode::CONTINUOUS;
+    target_position_steps_ = position_steps_;
+    current_rate_hz_ = 0.0f;
+    target_rate_hz_ = 0.0f;
+    position_rate_hz_ = 0.0f;
+    direction_ = 0;
+    phase_ = 0.0f;
+}
+
 void StepperAxis::reset() {
     position_steps_ = 0;
     target_position_steps_ = 0;

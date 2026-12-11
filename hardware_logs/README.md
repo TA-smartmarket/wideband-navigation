@@ -1,5 +1,8 @@
 # Hardware log sessions
 
+Untuk metadata eksperimen, ekspor CSV, preview HTML, dan perhitungan galat
+terhadap ground truth, ikuti [panduan data jurnal](../docs/journal_experiments.md).
+
 Folder ini khusus untuk bukti dan diagnosis **hardware fisik** (ESP32, TB6600,
 motor, AS5600, dan UWB). Ini sengaja terpisah dari `logs/`, yang dipakai oleh
 simulator dan dashboard. Isi sesi tidak di-commit agar data eksperimen tidak

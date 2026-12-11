@@ -105,7 +105,7 @@ launch commands in `README.md`.
 | Pygame simulator, UWB fault scenarios, logs, metrics | Implemented. |
 | ESP32 serial NDJSON control, manual heartbeat, TB6600 STEP/DIR path, E-stop | Implemented in source; requires firmware build and physical bench verification. |
 | Dashboard map/rack editor, Dijkstra preview, serial connection UI | Implemented locally in `dashboard/`. |
-| Real wheel encoders, wheel-velocity PID, encoder odometry, NVS configuration persistence | Not implemented/verified as a complete hardware loop. Do not present dashboard placeholders as real measurements. |
+| Real wheel encoders, wheel-velocity PID, encoder odometry, NVS configuration persistence | Implemented in source; portable maths unit-tested and firmware compile-tested. Not verified as a complete physical hardware loop. Local bench flags can disable encoders/watchdog; inspect effective flags before claiming hardware readiness. |
 | Real UWB/EKF and final mechanical/pin/TB6600 DIP settings | External hardware integration required. |
 
 ## Change guidance

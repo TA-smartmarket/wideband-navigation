@@ -39,6 +39,7 @@ public:
     /// Add a successful AS5600 raw-angle read. Returns false when the input or
     /// implied speed is unsafe; rejected samples do not alter position.
     bool update(uint16_t raw_count, uint64_t timestamp_us);
+    void markInvalidSample();
     void markCommunicationFailure();
 
     bool healthy(uint64_t now_us) const;

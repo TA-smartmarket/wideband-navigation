@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width,initial-scale=1" />
         <meta name="color-scheme" content="dark" />
         <title>Smart Trolley — Autonomous Navigation</title>
-        <link rel="stylesheet" href="/static/styles.css" />
+        <link rel="stylesheet" href="/static/styles.css?v=20261209-estop-reset" />
     </head>
     <body>
         <div id="boot-screen">
@@ -92,9 +92,14 @@
                     <button
                         class="emergency"
                         data-command="estop"
-                        title="Emergency stop (Space)"
+                        title="Status E-stop belum terkonfirmasi."
+                        aria-pressed="mixed"
                     >
-                        ■ E-STOP
+                        ■ E-STOP · ?
+                    </button>
+                    <button id="release-estop" data-command="estop.reset" class="warn" hidden
+                        title="Lepas penguncian E-stop. Motor tetap berhenti sampai ada perintah gerak baru.">
+                        LEPAS E-STOP
                     </button>
                 </div>
 
@@ -207,6 +212,7 @@
                     </div>
                     <small>Letakkan trolley secara manual di START NODE. Atur HEADING di SETUP sesuai arah hadap fisik trolley sebelum mengirim misi.</small>
                     <small>Untuk mode hardware, peta/node yang diedit di web harus sama dengan graph yang terakhir di-flash ke ESP32.</small>
+                    <button id="save-navigation-scene" class="full">SAVE MAP SNAPSHOT FOR FIRMWARE BUILD</button>
                     <div class="auto-route">
                         <span>AUTO DIJKSTRA</span
                         ><small
@@ -217,6 +223,22 @@
                     <button id="send-destination" class="full" disabled>
                         SEND TO TROLLEY
                     </button>
+                    <button id="reset-start-pose" class="full" disabled>
+                        RESET POSISI AWAL
+                    </button>
+                    <small id="reset-start-hint">Letakkan trolley di START NODE sesuai HEADING terlebih dahulu. Reset menghentikan motor dan mengatur ulang posisi sistem, bukan menggerakkan trolley pulang.</small>
+                    <div id="simulation-settings">
+                        <p class="hint">Tujuan berikutnya dimulai dari posisi terakhir. START NODE dipakai saat reset.</p>
+                        <button id="reset-simulation" class="full">RESET KE START</button>
+                        <label>KECEPATAN TROLLEY (SIMULASI)
+                            <input id="simulation-speed" type="range" min="0.05" max="0.50" step="0.05" value="0.30">
+                            <output id="simulation-speed-value">0.30 m/s</output>
+                        </label>
+                        <label>KECEPATAN WAKTU SIMULASI
+                            <select id="simulation-time-scale"><option value="1">1×</option><option value="2">2×</option><option value="5">5×</option><option value="10">10×</option></select>
+                        </label>
+                        <small>Kecepatan trolley diubah saat berhenti. Percepatan waktu bisa diubah saat berjalan.</small>
+                    </div>
                     <output
                         id="route-result"
                         class="console-line"
@@ -225,6 +247,36 @@
                     >
 
                     <h3>Navigation state</h3>
+                    <p id="navigation-readiness" class="hint" role="status"></p>
+                    <div class="input-row">
+                        <button data-command="navigation.arm" disabled>ARM (5 s)</button>
+                        <button data-command="navigation.start" disabled>START NAVIGATION</button>
+                    </div>
+                    <div class="input-row">
+                        <button data-command="navigation.pause" disabled>PAUSE</button>
+                        <button data-command="navigation.resume" disabled>RESUME</button>
+                        <button data-command="navigation.cancel" disabled>CANCEL</button>
+                    </div>
+                    <p class="hint">PREPARE menetapkan pose dan tujuan. ARM lalu START memberi izin gerak. Odometri encoder bersifat relatif dan dapat drift.</p>
+                    <div class="input-row">
+                        <label><input id="show-node-labels" type="checkbox" checked> Node IDs</label>
+                        <label><input id="show-coordinates" type="checkbox"> Coordinates</label>
+                        <label><input id="show-edge-distances" type="checkbox" checked> Edge metres</label>
+                    </div>
+                    <div class="input-row">
+                        <label><input id="show-planned-route" type="checkbox" checked> Route</label>
+                        <label><input id="show-odometry-trail" type="checkbox" checked> Odometry trail</label>
+                        <label><input id="show-uwb" type="checkbox" checked> UWB</label>
+                        <label><input id="show-position-error" type="checkbox"> Position error</label>
+                    </div>
+                    <output id="motion-progress" class="console-line" aria-live="polite">N/A</output>
+                    <output id="wheel-measurements" class="console-line">Encoder measurements: N/A</output>
+                    <div class="route-table-wrap">
+                        <table class="route-table"><caption>Metric route · distances in metres</caption>
+                            <thead><tr><th>From → To</th><th>m</th><th>Σ m</th><th>Heading °</th><th>Status</th></tr></thead>
+                            <tbody id="route-segments"></tbody>
+                        </table>
+                    </div>
                     <div id="navigation" class="state-block">
                         <span class="state-indicator"></span>
                         <div>
@@ -755,7 +807,7 @@
                                 step="0.01"
                                 value="0" /></label
                         ><label
-                            >HEADING<input
+                            >HEADING (RAD)<input
                                 id="pose-heading"
                                 type="number"
                                 step="0.01"
@@ -767,6 +819,10 @@
                     ><button data-command="encoder.zero" class="full" disabled>
                         STOP &amp; ZERO ENCODERS
                     </button>
+                    <p class="hint">Pose adalah posisi fisik awal, bukan kalibrasi ukuran roda.
+                        0 rad menghadap +X; 1.571 rad menghadap +Y.
+                        Setelah gangguan encoder, hentikan trolley, zero encoder,
+                        cocokkan kembali pose dengan UWB, lalu reset E-stop dan mulai ulang.</p>
                 </section>
 
                 <footer>
@@ -786,6 +842,6 @@
         <script type="importmap">
             { "imports": { "three": "/vendor/three/three.module.min.js" } }
         </script>
-        <script type="module" src="/static/app.js?v=20261119-lan1"></script>
+        <script type="module" src="/static/app.js?v=20261211-pose-baseline"></script>
     </body>
 </html>

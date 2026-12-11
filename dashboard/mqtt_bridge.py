@@ -183,9 +183,14 @@ class MqttBridge:
             packet = json.loads(text)
             if not isinstance(packet, dict):
                 raise ValueError("MQTT packet is not a JSON object")
+            json.dumps(packet, allow_nan=False)
         except (ValueError, json.JSONDecodeError) as exc:
             self.on_event("MQTT_PACKET_ERROR", str(exc))
             return
-        with self._lock:
-            self._last_rx_monotonic = time.monotonic()
+        # Retained packets and acknowledgements are not live sensor evidence.
+        if getattr(message, "retain", False):
+            return
+        if suffix != "response":
+            with self._lock:
+                self._last_rx_monotonic = time.monotonic()
         self.on_message(packet)
