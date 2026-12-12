@@ -31,7 +31,7 @@ void WheelEncoderTracker::reset() {
 bool WheelEncoderTracker::update(uint16_t raw_count, uint64_t timestamp_us) {
     const int32_t counts = config_.counts_per_revolution;
     if (timestamp_us == 0 || static_cast<int32_t>(raw_count) >= counts) {
-        ++rejected_samples_;
+        markInvalidSample();
         return false;
     }
 
@@ -47,7 +47,17 @@ bool WheelEncoderTracker::update(uint16_t raw_count, uint64_t timestamp_us) {
     }
 
     if (timestamp_us <= sample_.timestamp_us) {
-        ++rejected_samples_;
+        markInvalidSample();
+        return false;
+    }
+
+    const float dt_s = static_cast<float>(timestamp_us - sample_.timestamp_us) * 1.0e-6f;
+    // A single-turn sensor cannot disambiguate >= half a revolution between
+    // samples. Do not silently invent a shorter displacement after a gap.
+    // Keep the previous timestamp so this condition requires an explicit reset.
+    if (dt_s * config_.max_abs_sensor_rpm >= 30.0f ||
+        timestamp_us - sample_.timestamp_us > static_cast<uint64_t>(config_.stale_timeout_ms) * 1000u) {
+        markInvalidSample();
         return false;
     }
 
@@ -57,11 +67,10 @@ bool WheelEncoderTracker::update(uint16_t raw_count, uint64_t timestamp_us) {
     if (delta < -half) delta += counts;
     if (config_.invert_direction) delta = -delta;
 
-    const float dt_s = static_cast<float>(timestamp_us - sample_.timestamp_us) * 1.0e-6f;
     const float sensor_rpm = static_cast<float>(delta) * 60.0f /
                              (static_cast<float>(counts) * dt_s);
     if (!isFinite(sensor_rpm) || std::fabs(sensor_rpm) > config_.max_abs_sensor_rpm) {
-        ++rejected_samples_;
+        markInvalidSample();
         return false;
     }
 
@@ -81,6 +90,11 @@ bool WheelEncoderTracker::update(uint16_t raw_count, uint64_t timestamp_us) {
     sample_.valid = true;
     previous_raw_ = raw_count;
     return true;
+}
+
+void WheelEncoderTracker::markInvalidSample() {
+    ++rejected_samples_;
+    sample_.valid = false;
 }
 
 void WheelEncoderTracker::markCommunicationFailure() {

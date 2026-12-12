@@ -4,8 +4,10 @@
 
 #define NAVIGATION_WIFI_SSID "YOUR_WIFI_SSID"
 #define NAVIGATION_WIFI_PASSWORD "YOUR_WIFI_PASSWORD"
+#define NAVIGATION_SETUP_AP_PASSWORD ""
 #define NAVIGATION_MQTT_HOST "192.168.0.100"
 #define NAVIGATION_MQTT_PORT 1883
+#define NAVIGATION_MQTT_USE_TLS 0
 #define NAVIGATION_ENABLE_MQTT_TELEMETRY 1
 // Enables only motor.manual, navigation.stop, estop and estop.reset from the
 // trolley MQTT command topic. Use only on a protected laboratory LAN.

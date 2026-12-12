@@ -1,4 +1,5 @@
 #include "network_position_provider.hpp"
+#include "wifi_setup.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -36,11 +37,11 @@ bool HttpPositionProvider::ensureWifi() {
         return true;
     }
     wifi_connected_ = false;
-    if (NAVIGATION_WIFI_SSID[0] == '\0') {
+    if (!wifiSetup().hasCredentials()) {
         return false;  // no credentials configured
     }
     WiFi.mode(WIFI_STA);
-    WiFi.begin(NAVIGATION_WIFI_SSID, NAVIGATION_WIFI_PASSWORD);
+    WiFi.begin(wifiSetup().ssid(), wifiSetup().password());
     const uint32_t started = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - started < kWiFiConnectTimeoutMs) {
         delay(50);
@@ -119,9 +120,11 @@ MqttPositionProvider::MqttPositionProvider(const char* host, uint16_t port,
     nav::copyBounded(host_, sizeof(host_), host);
     port_ = port;
     nav::copyBounded(topic_, sizeof(topic_), topic);
-    auto* client = new (std::nothrow) PubSubClient();
+    auto* client = new (std::nothrow) PubSubClient(transport_);
     if (client != nullptr) {
         client->setCallback(mqttMessageCallback);
+        client->setBufferSize(1024);
+        client->setSocketTimeout(1);
         client_ = client;
         g_mqtt_provider = this;
     }
@@ -142,11 +145,11 @@ bool MqttPositionProvider::ensureWifi() {
         return true;
     }
     wifi_connected_ = false;
-    if (NAVIGATION_WIFI_SSID[0] == '\0') {
+    if (!wifiSetup().hasCredentials()) {
         return false;
     }
     WiFi.mode(WIFI_STA);
-    WiFi.begin(NAVIGATION_WIFI_SSID, NAVIGATION_WIFI_PASSWORD);
+    WiFi.begin(wifiSetup().ssid(), wifiSetup().password());
     const uint32_t started = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - started < kWiFiConnectTimeoutMs) {
         delay(50);

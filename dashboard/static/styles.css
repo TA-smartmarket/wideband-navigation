@@ -274,7 +274,15 @@ select {
 
 .scene-loader.done {
     opacity: 0;
-    visibility: hidden
+    visibility: hidden;
+    pointer-events: none
+}
+
+.scene-loader.done span { animation: none }
+
+button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible {
+    outline: 2px solid var(--good);
+    outline-offset: 3px
 }
 
 .scene-loader span {
@@ -431,7 +439,7 @@ select {
 
 #viewbar {
     position: absolute;
-    z-index: 5;
+    z-index: 11;
     top: 12px;
     left: 50%;
     display: flex;
@@ -470,14 +478,27 @@ select {
 }
 
 #viewbar .emergency {
+    min-width: 148px;
     color: var(--bad);
     border-color: #51232a;
     background: #1d1114
 }
 
 #viewbar .emergency:not(:disabled):hover {
+    background: #3a1820;
+    border-color: var(--bad)
+}
+
+#viewbar .emergency.estop-latched,
+#viewbar .emergency.estop-latched:not(:disabled):hover {
     color: #fff;
-    background: var(--bad)
+    background: #b91c2c;
+    border-color: #ff8992;
+    box-shadow: inset 0 0 0 1px #ff8992
+}
+
+#viewbar .emergency:focus-visible {
+    outline-color: #ffc466
 }
 
 #transformbar {
@@ -1534,6 +1555,8 @@ button.warn {
 }
 
 @media(max-width:560px) {
+    #app button, #app select, #app input, #palette .pal { min-height: 44px }
+    #panel label, #panel small, #panel table { font-size: 11px }
     #hud {
         top: auto;
         right: 12px;
@@ -1621,3 +1644,9 @@ button.warn {
         transition-duration: .01ms !important
     }
 }
+/* Keep route measurements readable in the existing narrow mission inspector. */
+.route-table-wrap { overflow-x: auto; }
+.route-table { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
+.route-table th, .route-table td { padding: 5px 3px; text-align: right; border-bottom: 1px solid #444; }
+.route-table caption { text-align: left; padding: 6px 0; }
+.input-row input[type="checkbox"] { width: 14px; height: 14px; min-height: 0; padding: 0; }

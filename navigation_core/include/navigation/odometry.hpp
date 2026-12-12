@@ -7,7 +7,8 @@ namespace nav {
 
 struct OdometryConfig {
     float wheel_radius_m{0.05f};
-    float wheel_track_m{0.32f};
+    float wheel_track_m{0.42f};
+    float right_wheel_radius_m{0.0f}; // zero retains legacy equal-wheel configuration
 };
 
 struct OdometryPose {
@@ -21,6 +22,9 @@ struct OdometryState {
     float linear_velocity_mps{0.0f};
     float angular_velocity_radps{0.0f};
     float travelled_distance_m{0.0f};
+    double continuous_heading_rad{0};
+    double left_displacement_m{0}, right_displacement_m{0}, signed_displacement_m{0};
+    double wheel_travel_m{0};
     bool valid{false};
 };
 
@@ -33,6 +37,7 @@ public:
                 float dt_s);
 
     const OdometryState& state() const { return state_; }
+    bool correctPosition(const Position2D& position, float gain, float max_step_m);
 
 private:
     OdometryConfig config_{};

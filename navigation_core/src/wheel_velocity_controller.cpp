@@ -62,7 +62,10 @@ float WheelVelocityController::update(float target_rpm, float measured_rpm, floa
     status_.d_term = pid_.derivativeTerm();
     status_.saturated = output != unsaturated;
 
-    if (std::fabs(status_.error_rpm) > config_.tracking_error_rpm) {
+    // Reverse feedback must also fault at commissioning speeds below the RPM error limit.
+    const bool reverse_feedback = std::fabs(measured_rpm) > config_.zero_deadband_rpm &&
+                                  ((target_rpm > 0.0f) != (measured_rpm > 0.0f));
+    if (reverse_feedback || std::fabs(status_.error_rpm) > config_.tracking_error_rpm) {
         if (excessive_error_since_ms_ == 0)
             excessive_error_since_ms_ = now_ms;
         status_.tracking_fault = now_ms >= excessive_error_since_ms_ &&

@@ -71,7 +71,7 @@ class PhysicsConfig:
     controller: the controller lives in the C++ navigation core."""
 
     wheel_radius_m: float = 0.0635
-    wheel_base_m: float = 0.32
+    wheel_base_m: float = 0.42
     max_wheel_speed_mps: float = 0.60
     motor_time_constant_s: float = 0.12
     motor_deadband_command: float = 0.03

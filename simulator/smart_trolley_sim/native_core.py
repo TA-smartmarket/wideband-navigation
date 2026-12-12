@@ -12,10 +12,14 @@ build it on demand).
 from __future__ import annotations
 
 import ctypes
+import hashlib
+import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -27,6 +31,10 @@ NAV_MAX_ERROR_LEN = 160
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CORE_INCLUDE = REPO_ROOT / "navigation_core" / "include"
 CORE_SRC = REPO_ROOT / "navigation_core" / "src"
+_build_spec = importlib.util.spec_from_file_location("navcore_build_helper", REPO_ROOT / "scripts" / "build_native_core.py")
+_build_helper = importlib.util.module_from_spec(_build_spec)
+_build_spec.loader.exec_module(_build_helper)
+_loaded_libraries: dict[str, ctypes.CDLL] = {}
 
 
 class NavState:
@@ -234,10 +242,38 @@ def build_native_core(force: bool = False, verbose: bool = False) -> Path:
 
 def native_artifact_is_current() -> bool:
     """Ask the build helper to verify the library against current C++ sources."""
-    script = REPO_ROOT / "scripts" / "build_native_core.py"
-    result = subprocess.run([sys.executable, str(script), "--verify"],
-                            capture_output=True, text=True, cwd=str(REPO_ROOT))
-    return result.returncode == 0
+    # Hash validation is cheap; starting a Python subprocess on every dashboard
+    # route query was not. Keep the same provenance check in-process.
+    return _build_helper.artifact_is_current(_build_helper.BUILD_DIR / _build_helper.library_name())
+
+
+def _load_image(path: Path) -> ctypes.CDLL:
+    if os.name == "nt":
+        # Windows locks mapped DLLs. Load an immutable, content-addressed copy,
+        # leaving the build output free for replacement while the UI is open.
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        cache = Path(tempfile.gettempdir()) / "smart-trolley-navcore"
+        cache.mkdir(exist_ok=True)
+        image_path = cache / f"navcore-{digest}.dll"
+        if not image_path.exists():
+            fd, temporary = tempfile.mkstemp(dir=cache, suffix=".dll")
+            os.close(fd)
+            try:
+                shutil.copyfile(path, temporary)
+                try:
+                    os.replace(temporary, image_path)
+                except PermissionError:
+                    if not image_path.exists():
+                        raise
+            finally:
+                Path(temporary).unlink(missing_ok=True)
+        path = image_path
+    key = str(path)
+    if key not in _loaded_libraries:
+        lib = ctypes.CDLL(key)
+        _validate_abi(lib)
+        _loaded_libraries[key] = lib
+    return _loaded_libraries[key]
 
 
 def load_library(auto_build: bool = True, verbose: bool = False) -> ctypes.CDLL:
@@ -250,9 +286,7 @@ def load_library(auto_build: bool = True, verbose: bool = False) -> ctypes.CDLL:
     for path in _candidate_library_paths():
         if path.is_file():
             try:
-                lib = ctypes.CDLL(str(path))
-                _validate_abi(lib)
-                return lib
+                return _load_image(path)
             except OSError as exc:  # pragma: no cover - platform specific
                 last_error = exc
     if not auto_build:
@@ -260,9 +294,7 @@ def load_library(auto_build: bool = True, verbose: bool = False) -> ctypes.CDLL:
             f"native navigation core not found (looked in {_candidate_library_paths()})"
         ) from last_error
     path = build_native_core(verbose=verbose)
-    lib = ctypes.CDLL(str(path))
-    _validate_abi(lib)
-    return lib
+    return _load_image(path)
 
 
 class NavigationCore:
@@ -303,6 +335,22 @@ class NavigationCore:
         lib.nav_request_destination.argtypes = [ctypes.c_void_p, ctypes.c_int]
         lib.nav_start.restype = ctypes.c_int
         lib.nav_start.argtypes = [ctypes.c_void_p]
+        lib.nav_arm.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+        lib.nav_arm.restype = ctypes.c_int
+        lib.nav_submit_encoders.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_uint64]
+        lib.nav_submit_encoders.restype = ctypes.c_int
+        lib.nav_pause.argtypes = [ctypes.c_void_p]
+        lib.nav_resume.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+        lib.nav_resume.restype = ctypes.c_int
+        lib.nav_submit_motion_feedback.argtypes = [ctypes.c_void_p] + [ctypes.c_double] * 7 + [ctypes.c_uint64, ctypes.c_int]
+        lib.nav_submit_motion_feedback.restype = None
+        lib.nav_motion_plan.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_double, ctypes.c_char_p, ctypes.c_int]
+        lib.nav_motion_plan.restype = ctypes.c_int
+        lib.nav_motion_plan_from_pose.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+            ctypes.c_double, ctypes.c_double, ctypes.c_double, ctypes.c_char_p, ctypes.c_int]
+        lib.nav_motion_plan_from_pose.restype = ctypes.c_int
+        lib.nav_set_cruise_speed.argtypes = [ctypes.c_void_p, ctypes.c_double]
+        lib.nav_set_cruise_speed.restype = ctypes.c_int
         lib.nav_cancel.restype = None
         lib.nav_cancel.argtypes = [ctypes.c_void_p]
         lib.nav_stop.restype = None
@@ -426,6 +474,36 @@ class NavigationCore:
         return blocked
 
     # -- inputs ------------------------------------------------------------
+    def arm(self, now_ms: int) -> bool:
+        return bool(self._lib.nav_arm(self._handle, now_ms))
+
+    def submit_encoders(self, left_raw: int, right_raw: int, timestamp_us: int) -> bool:
+        return bool(self._lib.nav_submit_encoders(self._handle, left_raw, right_raw, timestamp_us))
+
+    def pause(self) -> None:
+        self._lib.nav_pause(self._handle)
+
+    def resume(self, now_ms: int) -> bool:
+        return bool(self._lib.nav_resume(self._handle, now_ms))
+
+    def submit_motion_feedback(self, left_m: float, right_m: float, x_m: float, y_m: float,
+                               heading_rad: float, linear_mps: float, angular_radps: float,
+                               timestamp_ms: int, valid: bool = True) -> None:
+        self._lib.nav_submit_motion_feedback(self._handle, left_m, right_m, x_m, y_m,
+            heading_rad, linear_mps, angular_radps, timestamp_ms, int(valid))
+
+    def motion_plan(self, start: int, destination: int, heading_rad: float = 0.0,
+                    position: tuple[float, float] | None = None) -> dict:
+        import json
+        output = ctypes.create_string_buffer(262144)
+        x,y = position if position is not None else (float('nan'),float('nan'))
+        if not self._lib.nav_motion_plan_from_pose(self._handle,start,destination,heading_rad,x,y,output,len(output)):
+            raise ValueError("route unavailable or motion plan invalid")
+        return json.loads(output.value)
+
+    def set_cruise_speed(self, speed_mps: float) -> bool:
+        return bool(self._lib.nav_set_cruise_speed(self._handle,speed_mps))
+
     def submit_position(self, x_m: float, y_m: float, quality: float, timestamp_ms: int,
                         valid: bool = True) -> int:
         """Feed one UWB sample; returns a MeasurementStatus code."""

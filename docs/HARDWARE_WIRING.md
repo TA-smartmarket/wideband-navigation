@@ -6,11 +6,11 @@ DevKitC-1 and purchased TB6600 modules before applying motor power.
 
 | Function | Left | Right | Verification |
 | --- | --- | --- | --- |
-| TB6600 STEP | GPIO 4 | GPIO 7 | oscilloscope pulse width/frequency |
-| TB6600 DIR | GPIO 5 | GPIO 15 | wheels raised, low RPM |
-| TB6600 ENABLE | GPIO 6 | GPIO 16 | active polarity on purchased module |
-| AS5600 SDA | GPIO 17 | GPIO 8 | separate I2C controller per sensor |
-| AS5600 SCL | GPIO 18 | GPIO 9 | 400 kHz provisional |
+| TB6600 STEP | GPIO 7 | GPIO 4 | side labels corrected after reversed-turn report, 11 December 2026 |
+| TB6600 DIR | GPIO 15 | GPIO 5 | left inversion true; right false; validate physical direction |
+| TB6600 ENABLE | GPIO 16 | GPIO 6 | active polarity on purchased module |
+| AS5600 SDA | GPIO 8 | GPIO 17 | encoders swapped with their paired motors |
+| AS5600 SCL | GPIO 9 | GPIO 18 | 100 kHz; encoder inversion left true, right false |
 | Real UWB UART | RX 43 | TX 44 | 115200 baud, 3.3 V logic |
 
 Both AS5600 sensors have fixed address `0x36`; they must not share an

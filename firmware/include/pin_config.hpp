@@ -21,14 +21,14 @@ struct MotorPins {
     int right_in2;
 };
 
-/// Left motor on GPIO 4/5/6, right motor on GPIO 7/15/16.
+/// Wheel sides are defined while facing the trolley's physical forward direction.
 inline constexpr MotorPins kMotorPins{
-    /*left_pwm=*/4,
-    /*left_in1=*/5,
-    /*left_in2=*/6,
-    /*right_pwm=*/7,
-    /*right_in1=*/15,
-    /*right_in2=*/16,
+    /*left_pwm=*/7,
+    /*left_in1=*/15,
+    /*left_in2=*/16,
+    /*right_pwm=*/4,
+    /*right_in1=*/5,
+    /*right_in2=*/6,
 };
 
 // --- LEDC PWM configuration -------------------------------------------------
@@ -56,16 +56,16 @@ struct StepperPins {
     int enable;  // polarity is configured by kStepperEnableActiveLow
 };
 
-/// TODO: VERIFY WITH REAL HARDWARE.  Centralised placeholder assignments.
+/// Swap paired motor/encoder sides after operator reported reversed left/right turns.
 inline constexpr StepperPins kStepperPinsLeft{
-    /*step=*/4,
-    /*dir=*/5,
-    /*enable=*/6,
-};
-inline constexpr StepperPins kStepperPinsRight{
     /*step=*/7,
     /*dir=*/15,
     /*enable=*/16,
+};
+inline constexpr StepperPins kStepperPinsRight{
+    /*step=*/4,
+    /*dir=*/5,
+    /*enable=*/6,
 };
 
 /// TODO: VERIFY WITH REAL HARDWARE.  Set according to the chosen TB6600 input
@@ -84,11 +84,12 @@ inline constexpr bool kStepperHoldWhenIdle = true;
 // Both AS5600 devices have fixed address 0x36, so each one uses a separate
 // ESP32-S3 I2C controller. These assignments remain provisional until checked
 // against the exact N16R8 DevKitC-1 board and wiring harness.
-inline constexpr int kLeftEncoderSda = 17;
-inline constexpr int kLeftEncoderScl = 18;
-inline constexpr int kRightEncoderSda = 8;
-inline constexpr int kRightEncoderScl = 9;
-inline constexpr uint32_t kEncoderI2cFrequencyHz = 400000;
+// Keep each encoder paired with its motor when correcting physical side labels.
+inline constexpr int kLeftEncoderSda = 8;
+inline constexpr int kLeftEncoderScl = 9;
+inline constexpr int kRightEncoderSda = 17;
+inline constexpr int kRightEncoderScl = 18;
+inline constexpr uint32_t kEncoderI2cFrequencyHz = 100000;
 inline constexpr uint8_t kAs5600Address = 0x36;
 
 // --- Status LED / buzzer (optional operator feedback) -----------------------

@@ -11,6 +11,7 @@
 // other state - including a failed plan, a stale position or an active
 // emergency stop - commands zero on both wheels.
 #pragma once
+#include "navigation/motion_executor.hpp"
 
 #include "navigation/graph.hpp"
 #include "navigation/navigation_config.hpp"
@@ -52,6 +53,12 @@ public:
     /// Force a replan on the next cycle (operator "replan" command).
     void requestReplan();
     bool setHeadingPidGains(float kp, float ki, float kd);
+    bool armNavigation(uint64_t now_ms);
+    void pauseNavigation();
+    bool resumeNavigation(uint64_t now_ms);
+    void submitMotionFeedback(const MotionFeedback& feedback) { motion_feedback_ = feedback; }
+    const MotionExecutor& executor() const { return executor_; }
+    void setMotionScene(const SceneObstacles* scene) { motion_scene_ = scene; }
 
     /// Destination that was active when the emergency stop was engaged (-1 when
     /// none).  Exposed so the status/telemetry layer can report it.
@@ -75,6 +82,8 @@ public:
     NavigationError lastError() const { return status_.error; }
     bool emergencyStopActive() const { return emergency_stop_; }
     const Graph* graph() const { return graph_; }
+    bool setGeometry(const TrolleyGeometry& geometry);
+    bool setMotionConfig(const MotionConfig& motion, const MotionExecutionConfig& execution);
     const NavigationConfig& config() const { return config_; }
     const WaypointManager& waypoints() const { return waypoints_; }
     const PathFollower& follower() const { return follower_; }
@@ -117,6 +126,7 @@ private:
     bool has_position_{false};
     bool has_last_accepted_{false};
     uint64_t last_accepted_ms_{0};
+    uint64_t last_sample_timestamp_ms_{0};
     /// Timestamp of the previous update() call, used to measure the real dt.
     uint64_t last_update_ms_{0};
     bool has_updated_{false};
@@ -128,6 +138,10 @@ private:
     PositionFilter filter_{};
 
     NavigationStatus status_{};
+    MotionExecutor executor_{};
+    const SceneObstacles* motion_scene_{nullptr};
+    MotionFeedback motion_feedback_{};
+    uint64_t armed_until_ms_{0};
 };
 
 /// Human readable state description used by the status command / logs.

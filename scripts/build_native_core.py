@@ -135,15 +135,8 @@ def build(force: bool = False, verbose: bool = False) -> Path:
     if not sources:
         raise SystemExit(f"no sources found under {CORE_SRC}")
 
-    # Build to a temporary name, then replace the target.
-    #
-    # On Windows a DLL that is currently mapped by a running process cannot be
-    # overwritten, but it *can* be replaced by renaming another file over it.  The
-    # direct-to-target form therefore fails with "Permission denied" whenever a
-    # stale Python process still holds the library, which is exactly the situation
-    # during iterative development.  Writing to a scratch file and swapping avoids
-    # that failure mode entirely.
-    staging = target.with_name(target.name + ".new")
+    # Unique staging avoids collisions between two build requests.
+    staging = target.with_name(f"{target.name}.{os.getpid()}.new")
     if staging.exists():
         try:
             staging.unlink()
@@ -162,12 +155,12 @@ def build(force: bool = False, verbose: bool = False) -> Path:
         str(staging),
         *sources,
     ]
-    # GNU/MinGW needs PIC and benefits from a self-contained runtime.  LLVM's
-    # Windows/MSVC target rejects those GNU-only switches, so keep the native
-    # host build portable instead of assuming an MSYS2 compiler.
+    # GNU targets need PIC. A fully static link is useful for a Windows DLL,
+    # but Linux cannot link its non-PIC static C runtime into a shared object.
     if not compiler_is_msvc_target(compiler):
         command[3:3] = ["-fPIC"]
-        command[7:7] = ["-static-libgcc", "-static-libstdc++", "-static"]
+        if platform.system() == "Windows":
+            command[7:7] = ["-static-libgcc", "-static-libstdc++", "-static"]
     if verbose:
         print(" ".join(command))
     started = time.perf_counter()
@@ -189,9 +182,25 @@ def build(force: bool = False, verbose: bool = False) -> Path:
     if result.stderr.strip() and verbose:
         sys.stderr.write(result.stderr)
 
-    # Swap the new library in.  os.replace() is atomic on the same volume and
-    # succeeds even when the previous file is mapped by another process.
-    os.replace(staging, target)
+    # Windows cannot replace a mapped DLL. Move the old image aside first;
+    # existing processes keep their loaded image and new processes use the new
+    # one. New bindings load a private immutable copy to avoid this case.
+    try:
+        os.replace(staging, target)
+    except PermissionError:
+        if platform.system() != "Windows" or not target.exists():
+            raise
+        previous = target.with_name(f"{target.name}.{time.time_ns()}.previous")
+        os.rename(target, previous)
+        try:
+            os.replace(staging, target)
+        except OSError:
+            os.rename(previous, target)
+            raise
+        try:
+            previous.unlink()
+        except PermissionError:
+            pass  # still mapped by a running process; never terminate that process
     metadata = {
         "artifact": target.name,
         "artifact_sha256": hashlib.sha256(target.read_bytes()).hexdigest(),

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "navigation/differential_drive.hpp"
+#include "navigation/calibration.hpp"
 #include "navigation/pid.hpp"
 #include "navigation/odometry.hpp"
 #include "navigation/stepper.hpp"
@@ -95,6 +96,26 @@ struct ControlConfig {
     float telemetry_rate_hz{5.0f};
 };
 
+struct MotionExecutionConfig {
+    bool enabled{false};
+    bool continuous_motion{false};
+    float corner_blend_m{0.35f};
+    float tracking_reserve_m{0.05f};
+    float commissioning_speed_mps{0.10f};
+    float max_deceleration_mps2{0.35f};
+    float distance_kp{1.0f};
+    float distance_tolerance_m{0.03f};
+    float heading_tolerance_rad{0.035f};
+    float settled_linear_mps{0.015f};
+    float settled_angular_radps{0.03f};
+    float clearance_m{0.03f};
+    float uwb_correction_gain{0.1f};
+    float uwb_correction_step_m{0.005f};
+    float uwb_max_disagreement_m{0.5f};
+    uint32_t settling_ms{300};
+    uint32_t instruction_timeout_ms{120000};
+};
+
 enum class PositionSourceMode {
     ENCODER_ODOMETRY = 0,
     EXTERNAL_MOCK_UWB,
@@ -111,10 +132,12 @@ enum class DriveKind {
 };
 
 struct NavigationConfig {
+    TrolleyGeometry geometry{};
     PositionConfig position{};
     PathConfig path{};
     MotionConfig motion{};
     ControlConfig control{};
+    MotionExecutionConfig execution{};
     DifferentialDriveConfig drive{};
 
     /// Actuator type actually fitted to the trolley.
@@ -152,8 +175,14 @@ struct NavigationConfig {
     float map_height_m{6.0f};
 
     NavigationConfig() {
+        drive.wheel_radius_m = geometry.nominal_wheel_diameter_m / 2;
+        drive.wheel_base_m = geometry.effective_track_width_m;
+        odometry.wheel_radius_m = drive.wheel_radius_m;
+        odometry.wheel_track_m = drive.wheel_base_m;
+        stepper_left.wheel_radius_m = drive.wheel_radius_m;
+        stepper_right.wheel_radius_m = drive.wheel_radius_m;
         // Heading loop defaults tuned for a 0.45 m/s differential drive with a
-        // 0.32 m wheel base.  Saturation is +/-(max_angular_speed).
+        // 0.42 m rear drive track.  Saturation is +/-(max_angular_speed).
         heading_pid.kp = motion.heading_kp;
         heading_pid.ki = 0.0f;
         heading_pid.kd = 0.05f;
@@ -164,9 +193,9 @@ struct NavigationConfig {
         heading_pid.integral_max = 1.0f;
         heading_pid.nominal_dt_s = 1.0f / control.navigation_rate_hz;
 
-        wheel_pid_left.pid.kp = 0.35f;
-        wheel_pid_left.pid.ki = 0.08f;
-        wheel_pid_left.pid.kd = 0.01f;
+        wheel_pid_left.pid.kp = 0.10f;
+        wheel_pid_left.pid.ki = 0.0f;
+        wheel_pid_left.pid.kd = 0.0f;
         wheel_pid_left.pid.derivative_filter_alpha = 0.20f;
         wheel_pid_left.pid.integral_min = -30.0f;
         wheel_pid_left.pid.integral_max = 30.0f;
@@ -188,6 +217,7 @@ struct ConfigValidation {
 
 /// Validate every parameter; returns the first problem found.
 ConfigValidation validateConfig(const NavigationConfig& config);
+void applyGeometry(NavigationConfig& config, const TrolleyGeometry& geometry);
 
 /// Clamp a control-loop dt into a sane range (protects against scheduler
 /// glitches without stalling the loop).

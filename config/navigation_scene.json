@@ -1,0 +1,60 @@
+{
+  "scene": {
+    "room": {
+      "width": 9.0,
+      "depth": 6.0,
+      "height": 2.7
+    },
+    "anchors": [],
+    "obstacles": [
+      {
+        "id": "rack-1793093987116",
+        "label": "Rack 1",
+        "x": 6.85,
+        "y": 2.95,
+        "z": 0.75,
+        "sx": 2.5,
+        "sy": 1.0,
+        "sz": 1.5,
+        "rot": 1.5707963267948966,
+        "atten": 1.0,
+        "products": []
+      },
+      {
+        "id": "rack-1793098100521",
+        "label": "Rack 2",
+        "x": 2.15,
+        "y": 3.0500000000000003,
+        "z": 0.75,
+        "sx": 2.5,
+        "sy": 1.0,
+        "sz": 1.5,
+        "rot": 1.5707963267948966,
+        "atten": 1.0,
+        "products": []
+      },
+      {
+        "id": "rack-1793098156394",
+        "label": "Rack",
+        "x": 4.5,
+        "y": 3.0,
+        "z": 0.75,
+        "sx": 2.5,
+        "sy": 1.0,
+        "sz": 1.5,
+        "rot": 1.5707963267948966,
+        "atten": 1.0,
+        "products": []
+      }
+    ],
+    "trolley": {
+      "length_m": 0.52,
+      "width_m": 0.42,
+      "height_m": 0.775,
+      "start_mode": "node",
+      "start_x_m": 0.879,
+      "start_y_m": 1.195
+    }
+  },
+  "nlos_enabled": true
+}

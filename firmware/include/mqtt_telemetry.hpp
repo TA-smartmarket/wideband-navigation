@@ -5,6 +5,10 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include "app_config.hpp"
+#if NAVIGATION_MQTT_USE_TLS
+#include <WiFiClientSecure.h>
+#endif
 
 #include "telemetry.hpp"
 
@@ -43,7 +47,11 @@ private:
     char* pendingBuffer(PendingKind kind);
     void queueCommand(const char* topic, const uint8_t* payload, unsigned int length);
 
+#if NAVIGATION_MQTT_USE_TLS
+    WiFiClientSecure transport_{};
+#else
     WiFiClient transport_{};
+#endif
     portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
     char assembling_[TELEMETRY_BUFFER]{};
     char pending_telemetry_[TELEMETRY_BUFFER]{};
@@ -55,6 +63,7 @@ private:
     std::size_t assembling_length_{0};
     uint8_t pending_mask_{0};
     bool command_pending_{false};
+    bool estop_pending_{false};
     wl_status_t last_wifi_status_{WL_NO_SHIELD};
     uint32_t last_wifi_attempt_ms_{0};
     uint32_t last_mqtt_attempt_ms_{0};
@@ -66,6 +75,7 @@ private:
     // Edge-triggered state only: serial output must report a connection
     // change, never continuously print network status.
     bool wifi_was_connected_{false};
+    bool waiting_for_wifi_setup_logged_{false};
     char client_id_[48]{};
     char telemetry_topic_[96]{};
     char wheel_topic_[96]{};

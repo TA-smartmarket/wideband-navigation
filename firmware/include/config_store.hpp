@@ -19,6 +19,14 @@ public:
                     size_t output_size) const;
 
 private:
+    struct MotionData {
+        uint32_t revision{0};
+        nav::MotionConfig motion{};
+        nav::MotionExecutionConfig execution{};
+        uint32_t crc32{0};
+    };
+    void loadMotion(nav::NavigationConfig& config, uint32_t revision);
+    bool saveMotion(const nav::NavigationConfig& config, uint32_t revision);
     struct PersistedData {
         uint32_t schema_version{1};
         uint32_t revision{0};
@@ -34,6 +42,7 @@ private:
         uint8_t left_motor_invert{0};
         uint8_t right_motor_invert{0};
         uint8_t reserved[3]{};
+        nav::TrolleyGeometry geometry{};
         uint32_t crc32{0};
     };
 

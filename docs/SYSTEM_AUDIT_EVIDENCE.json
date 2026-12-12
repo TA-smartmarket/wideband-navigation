@@ -1,0 +1,1580 @@
+{
+  "audit_date_local": "2026-12-09",
+  "timezone": "Asia/Jakarta",
+  "branch": "audit/full-system-2026-12-09",
+  "parent_revision": "7eb1f6b6af7eb24cc0b9c1ed2269baed0056b1a5",
+  "dirty_working_tree": true,
+  "physical_actions_this_audit": [],
+  "file_sha256": {
+    "simulator/smart_trolley_sim/simulation.py": "0f5215fcb1428599f70d12eb0539ee215c517ed2bae9ffdaad4bd587d7d0f027",
+    "simulator/test_navigation.py": "72d6c49a5ee58e086d37e65883e47f15598bfb5e460d943f636c2a0e58ba1eac",
+    "config/navigation.json": "14f3a578e2d1cbe66d2a8312d125f49f62477e10eb2d8cc239e754acac90e978",
+    "config/graph.json": "df666468119b668e1263882bd2c53a115335346dd02c1b8a0a2eca15a4b494cd",
+    "config/navigation_scene.json": "8fef4894af2c7843f97ee541645d4afda3aef59aba59e14fd739eb46f5acb2b1",
+    "platformio.ini": "15670fc4d7d54226586a4bb7237a2f234f8ac2e9309eb2949de94aaa4f48fec8"
+  },
+  "native_cases_passed": 146,
+  "dashboard_cases_before": {
+    "passed": 47,
+    "failed": 3
+  },
+  "dashboard_cases_after": {
+    "passed": 50,
+    "failed": 0
+  },
+  "new_encoder_baseline_runs_passed": 18,
+  "new_disturbed_route_arrival": "FAIL",
+  "new_disturbed_route_protective_stop": "PASS",
+  "javascript_cases_passed": 14,
+  "firmware_profiles_passed": [
+    "esp32-s3-devkitc-1",
+    "esp32-s3-devkitc-1-mock",
+    "esp32-s3-closed-loop-check",
+    "esp32-s3-commissioning"
+  ],
+  "legacy_scenarios": [
+    {
+      "scenario": "scenario_01_basic_navigation",
+      "description": "Straightforward navigation with a clean UWB signal.",
+      "expectation": "Trolley follows 1 -> 2 -> 3 -> 7 -> 11 and stops at node 11.",
+      "expected_success": true,
+      "success": true,
+      "completed": true,
+      "final_state": "ARRIVED",
+      "planned_distance_m": 8.7157,
+      "travelled_distance_m": 8.5165,
+      "ground_truth_distance_m": 8.5165,
+      "uwb_measured_distance_m": 11.541,
+      "wheel_odometry_distance_m": 8.5165,
+      "ideal_path_distance_m": 8.7162,
+      "excess_distance_m": -0.1991,
+      "path_efficiency_percent": 102.3,
+      "completion_time_s": 24.96,
+      "destination_error_m": 0.1149,
+      "uwb_rmse_m": 0.0374,
+      "nav_input_rmse_m": 0.0374,
+      "mean_position_error_m": 0.0329,
+      "max_position_error_m": 0.1027,
+      "mean_absolute_heading_error_deg": 16.32,
+      "max_absolute_heading_error_deg": 95.46,
+      "mean_absolute_angular_velocity_radps": 0.3144,
+      "max_absolute_angular_velocity_radps": 1.6949,
+      "motor_command_change_count": 643,
+      "steering_reversal_count": 11,
+      "large_steering_correction_count": 194,
+      "mean_cross_track_error_m": 0.0963,
+      "max_cross_track_error_m": 0.2349,
+      "replan_count": 0,
+      "position_loss_events": 0,
+      "position_timeout_events": 0,
+      "samples_received": 250,
+      "samples_valid": 250,
+      "samples_invalid": 0,
+      "samples_dropped": 0,
+      "core_invalid_sample_count": 0,
+      "uwb_position_jumps": 0,
+      "simulation_steps": 1249,
+      "dijkstra_time_us": 1,
+      "route": [
+        1,
+        2,
+        6,
+        10,
+        11
+      ],
+      "start_node": 1,
+      "destination_node": 11,
+      "benchmarks": {
+        "destination_error_m": {
+          "value": 0.1149,
+          "pass": 0.2,
+          "warn": 0.3,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_cross_track_error_m": {
+          "value": 0.0963,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "max_cross_track_error_m": {
+          "value": 0.2349,
+          "pass": 0.8,
+          "warn": 1.5,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "path_efficiency_percent": {
+          "value": 102.338,
+          "pass": 90.0,
+          "warn": 80.0,
+          "direction": "min",
+          "status": "PASS"
+        },
+        "replan_count": {
+          "value": 0.0,
+          "pass": 0.0,
+          "warn": 2.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "position_loss_events": {
+          "value": 0.0,
+          "pass": 0.0,
+          "warn": 1.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_absolute_heading_error_deg": {
+          "value": 16.3206,
+          "pass": 30.0,
+          "warn": 45.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "uwb_rmse_m": {
+          "value": 0.0374,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        }
+      },
+      "benchmark_overall": "PASS"
+    },
+    {
+      "scenario": "scenario_02_long_route",
+      "description": "Longest route across the market (entry to the far corner).",
+      "expectation": "Full diagonal traversal with several waypoints.",
+      "expected_success": true,
+      "success": true,
+      "completed": true,
+      "final_state": "ARRIVED",
+      "planned_distance_m": 11.7997,
+      "travelled_distance_m": 10.9244,
+      "ground_truth_distance_m": 10.9244,
+      "uwb_measured_distance_m": 14.4398,
+      "wheel_odometry_distance_m": 10.9244,
+      "ideal_path_distance_m": 11.8,
+      "excess_distance_m": -0.8753,
+      "path_efficiency_percent": 108.0,
+      "completion_time_s": 29.98,
+      "destination_error_m": 0.1265,
+      "uwb_rmse_m": 0.0388,
+      "nav_input_rmse_m": 0.0388,
+      "mean_position_error_m": 0.0341,
+      "max_position_error_m": 0.1103,
+      "mean_absolute_heading_error_deg": 18.73,
+      "max_absolute_heading_error_deg": 126.71,
+      "mean_absolute_angular_velocity_radps": 0.3182,
+      "max_absolute_angular_velocity_radps": 2.0749,
+      "motor_command_change_count": 724,
+      "steering_reversal_count": 21,
+      "large_steering_correction_count": 243,
+      "mean_cross_track_error_m": 0.111,
+      "max_cross_track_error_m": 0.3597,
+      "replan_count": 0,
+      "position_loss_events": 0,
+      "position_timeout_events": 0,
+      "samples_received": 300,
+      "samples_valid": 300,
+      "samples_invalid": 0,
+      "samples_dropped": 0,
+      "core_invalid_sample_count": 0,
+      "uwb_position_jumps": 0,
+      "simulation_steps": 1500,
+      "dijkstra_time_us": 1,
+      "route": [
+        1,
+        2,
+        6,
+        10,
+        11,
+        12
+      ],
+      "start_node": 1,
+      "destination_node": 12,
+      "benchmarks": {
+        "destination_error_m": {
+          "value": 0.1265,
+          "pass": 0.2,
+          "warn": 0.3,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_cross_track_error_m": {
+          "value": 0.111,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "max_cross_track_error_m": {
+          "value": 0.3597,
+          "pass": 0.8,
+          "warn": 1.5,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "path_efficiency_percent": {
+          "value": 108.0123,
+          "pass": 90.0,
+          "warn": 80.0,
+          "direction": "min",
+          "status": "PASS"
+        },
+        "replan_count": {
+          "value": 0.0,
+          "pass": 0.0,
+          "warn": 2.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "position_loss_events": {
+          "value": 0.0,
+          "pass": 0.0,
+          "warn": 1.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_absolute_heading_error_deg": {
+          "value": 18.7283,
+          "pass": 30.0,
+          "warn": 45.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "uwb_rmse_m": {
+          "value": 0.0388,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        }
+      },
+      "benchmark_overall": "PASS"
+    },
+    {
+      "scenario": "scenario_03_multiple_turns",
+      "description": "Many heading changes: exercises corner slowdown and turning.",
+      "expectation": "Corner handling keeps the trolley inside the acceptance radius.",
+      "expected_success": true,
+      "success": true,
+      "completed": true,
+      "final_state": "ARRIVED",
+      "planned_distance_m": 12.1892,
+      "travelled_distance_m": 12.2654,
+      "ground_truth_distance_m": 12.2654,
+      "uwb_measured_distance_m": 15.3059,
+      "wheel_odometry_distance_m": 12.2654,
+      "ideal_path_distance_m": 12.1892,
+      "excess_distance_m": 0.0762,
+      "path_efficiency_percent": 99.4,
+      "completion_time_s": 29.98,
+      "destination_error_m": 0.1351,
+      "uwb_rmse_m": 0.0416,
+      "nav_input_rmse_m": 0.0416,
+      "mean_position_error_m": 0.0366,
+      "max_position_error_m": 0.111,
+      "mean_absolute_heading_error_deg": 13.08,
+      "max_absolute_heading_error_deg": 120.14,
+      "mean_absolute_angular_velocity_radps": 0.2593,
+      "max_absolute_angular_velocity_radps": 1.9719,
+      "motor_command_change_count": 548,
+      "steering_reversal_count": 15,
+      "large_steering_correction_count": 129,
+      "mean_cross_track_error_m": 0.1078,
+      "max_cross_track_error_m": 0.344,
+      "replan_count": 0,
+      "position_loss_events": 0,
+      "position_timeout_events": 0,
+      "samples_received": 300,
+      "samples_valid": 300,
+      "samples_invalid": 0,
+      "samples_dropped": 0,
+      "core_invalid_sample_count": 0,
+      "uwb_position_jumps": 0,
+      "simulation_steps": 1500,
+      "dijkstra_time_us": 1,
+      "route": [
+        9,
+        5,
+        1,
+        2,
+        3,
+        4
+      ],
+      "start_node": 9,
+      "destination_node": 4,
+      "benchmarks": {
+        "destination_error_m": {
+          "value": 0.1351,
+          "pass": 0.2,
+          "warn": 0.3,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_cross_track_error_m": {
+          "value": 0.1078,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "max_cross_track_error_m": {
+          "value": 0.344,
+          "pass": 0.8,
+          "warn": 1.5,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "path_efficiency_percent": {
+          "value": 99.379,
+          "pass": 90.0,
+          "warn": 80.0,
+          "direction": "min",
+          "status": "PASS"
+        },
+        "replan_count": {
+          "value": 0.0,
+          "pass": 0.0,
+          "warn": 2.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "position_loss_events": {
+          "value": 0.0,
+          "pass": 0.0,
+          "warn": 1.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_absolute_heading_error_deg": {
+          "value": 13.0764,
+          "pass": 30.0,
+          "warn": 45.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "uwb_rmse_m": {
+          "value": 0.0416,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        }
+      },
+      "benchmark_overall": "PASS"
+    },
+    {
+      "scenario": "scenario_04_moderate_uwb_noise",
+      "description": "Moderate Gaussian UWB noise (sigma = 0.10 m).",
+      "expectation": "Route completed with slightly higher cross-track error.",
+      "expected_success": true,
+      "success": true,
+      "completed": true,
+      "final_state": "ARRIVED",
+      "planned_distance_m": 8.7137,
+      "travelled_distance_m": 8.0794,
+      "ground_truth_distance_m": 8.0794,
+      "uwb_measured_distance_m": 23.562,
+      "wheel_odometry_distance_m": 8.0794,
+      "ideal_path_distance_m": 8.7162,
+      "excess_distance_m": -0.6343,
+      "path_efficiency_percent": 107.9,
+      "completion_time_s": 21.34,
+      "destination_error_m": 0.1733,
+      "uwb_rmse_m": 0.1055,
+      "nav_input_rmse_m": 0.1055,
+      "mean_position_error_m": 0.093,
+      "max_position_error_m": 0.2621,
+      "mean_absolute_heading_error_deg": 16.37,
+      "max_absolute_heading_error_deg": 91.17,
+      "mean_absolute_angular_velocity_radps": 0.2901,
+      "max_absolute_angular_velocity_radps": 1.6403,
+      "motor_command_change_count": 670,
+      "steering_reversal_count": 35,
+      "large_steering_correction_count": 152,
+      "mean_cross_track_error_m": 0.14,
+      "max_cross_track_error_m": 0.4337,
+      "replan_count": 0,
+      "position_loss_events": 0,
+      "position_timeout_events": 0,
+      "samples_received": 214,
+      "samples_valid": 214,
+      "samples_invalid": 0,
+      "samples_dropped": 0,
+      "core_invalid_sample_count": 0,
+      "uwb_position_jumps": 0,
+      "simulation_steps": 1068,
+      "dijkstra_time_us": 1,
+      "route": [
+        1,
+        2,
+        6,
+        10,
+        11
+      ],
+      "start_node": 1,
+      "destination_node": 11,
+      "benchmarks": {
+        "destination_error_m": {
+          "value": 0.1733,
+          "pass": 0.2,
+          "warn": 0.3,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_cross_track_error_m": {
+          "value": 0.14,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "max_cross_track_error_m": {
+          "value": 0.4337,
+          "pass": 0.8,
+          "warn": 1.5,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "path_efficiency_percent": {
+          "value": 107.8504,
+          "pass": 90.0,
+          "warn": 80.0,
+          "direction": "min",
+          "status": "PASS"
+        },
+        "replan_count": {
+          "value": 0.0,
+          "pass": 0.0,
+          "warn": 2.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "position_loss_events": {
+          "value": 0.0,
+          "pass": 0.0,
+          "warn": 1.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_absolute_heading_error_deg": {
+          "value": 16.3714,
+          "pass": 30.0,
+          "warn": 45.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "uwb_rmse_m": {
+          "value": 0.1055,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        }
+      },
+      "benchmark_overall": "PASS"
+    },
+    {
+      "scenario": "scenario_05_high_uwb_noise",
+      "description": "High Gaussian UWB noise (sigma = 0.20 m).",
+      "expectation": "Navigation remains safe; deviation confirmation prevents replan storms.",
+      "expected_success": true,
+      "success": true,
+      "completed": true,
+      "final_state": "ARRIVED",
+      "planned_distance_m": 8.7117,
+      "travelled_distance_m": 8.4244,
+      "ground_truth_distance_m": 8.4244,
+      "uwb_measured_distance_m": 28.6344,
+      "wheel_odometry_distance_m": 8.4244,
+      "ideal_path_distance_m": 8.7162,
+      "excess_distance_m": -0.2873,
+      "path_efficiency_percent": 103.4,
+      "completion_time_s": 22.84,
+      "destination_error_m": 0.1266,
+      "uwb_rmse_m": 0.1603,
+      "nav_input_rmse_m": 0.1603,
+      "mean_position_error_m": 0.1413,
+      "max_position_error_m": 0.3863,
+      "mean_absolute_heading_error_deg": 20.17,
+      "max_absolute_heading_error_deg": 134.61,
+      "mean_absolute_angular_velocity_radps": 0.3447,
+      "max_absolute_angular_velocity_radps": 1.6093,
+      "motor_command_change_count": 749,
+      "steering_reversal_count": 28,
+      "large_steering_correction_count": 222,
+      "mean_cross_track_error_m": 0.1325,
+      "max_cross_track_error_m": 0.5206,
+      "replan_count": 0,
+      "position_loss_events": 0,
+      "position_timeout_events": 0,
+      "samples_received": 229,
+      "samples_valid": 229,
+      "samples_invalid": 0,
+      "samples_dropped": 0,
+      "core_invalid_sample_count": 0,
+      "uwb_position_jumps": 0,
+      "simulation_steps": 1143,
+      "dijkstra_time_us": 1,
+      "route": [
+        1,
+        2,
+        6,
+        10,
+        11
+      ],
+      "start_node": 1,
+      "destination_node": 11,
+      "benchmarks": {
+        "destination_error_m": {
+          "value": 0.1266,
+          "pass": 0.2,
+          "warn": 0.3,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_cross_track_error_m": {
+          "value": 0.1325,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "max_cross_track_error_m": {
+          "value": 0.5206,
+          "pass": 0.8,
+          "warn": 1.5,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "path_efficiency_percent": {
+          "value": 103.4104,
+          "pass": 90.0,
+          "warn": 80.0,
+          "direction": "min",
+          "status": "PASS"
+        },
+        "replan_count": {
+          "value": 0.0,
+          "pass": 0.0,
+          "warn": 2.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "position_loss_events": {
+          "value": 0.0,
+          "pass": 0.0,
+          "warn": 1.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_absolute_heading_error_deg": {
+          "value": 20.175,
+          "pass": 30.0,
+          "warn": 45.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "uwb_rmse_m": {
+          "value": 0.1603,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        }
+      },
+      "benchmark_overall": "PASS"
+    },
+    {
+      "scenario": "scenario_06_position_dropout",
+      "description": "UWB samples stop arriving for 2 s mid-route.",
+      "expectation": "POSITION_LOST stops the motors, then navigation resumes/replans.",
+      "expected_success": true,
+      "success": true,
+      "completed": true,
+      "final_state": "ARRIVED",
+      "planned_distance_m": 8.7149,
+      "travelled_distance_m": 8.7244,
+      "ground_truth_distance_m": 8.7244,
+      "uwb_measured_distance_m": 15.3973,
+      "wheel_odometry_distance_m": 8.7244,
+      "ideal_path_distance_m": 8.5179,
+      "excess_distance_m": 0.0095,
+      "path_efficiency_percent": 99.9,
+      "completion_time_s": 21.16,
+      "destination_error_m": 0.1008,
+      "uwb_rmse_m": 0.0789,
+      "nav_input_rmse_m": 0.0789,
+      "mean_position_error_m": 0.065,
+      "max_position_error_m": 0.2685,
+      "mean_absolute_heading_error_deg": 11.8,
+      "max_absolute_heading_error_deg": 71.6,
+      "mean_absolute_angular_velocity_radps": 0.2387,
+      "max_absolute_angular_velocity_radps": 1.2968,
+      "motor_command_change_count": 476,
+      "steering_reversal_count": 22,
+      "large_steering_correction_count": 97,
+      "mean_cross_track_error_m": 0.1251,
+      "max_cross_track_error_m": 0.3538,
+      "replan_count": 1,
+      "position_loss_events": 1,
+      "position_timeout_events": 1,
+      "samples_received": 202,
+      "samples_valid": 202,
+      "samples_invalid": 0,
+      "samples_dropped": 10,
+      "core_invalid_sample_count": 0,
+      "uwb_position_jumps": 0,
+      "simulation_steps": 1059,
+      "dijkstra_time_us": 2,
+      "route": [
+        2,
+        3,
+        7,
+        11
+      ],
+      "start_node": 2,
+      "destination_node": 11,
+      "benchmarks": {
+        "destination_error_m": {
+          "value": 0.1008,
+          "pass": 0.2,
+          "warn": 0.3,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_cross_track_error_m": {
+          "value": 0.1251,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "max_cross_track_error_m": {
+          "value": 0.3538,
+          "pass": 0.8,
+          "warn": 1.5,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "path_efficiency_percent": {
+          "value": 99.8911,
+          "pass": 90.0,
+          "warn": 80.0,
+          "direction": "min",
+          "status": "PASS"
+        },
+        "replan_count": {
+          "value": 1.0,
+          "pass": 0.0,
+          "warn": 2.0,
+          "direction": "max",
+          "status": "WARNING"
+        },
+        "position_loss_events": {
+          "value": 1.0,
+          "pass": 0.0,
+          "warn": 1.0,
+          "direction": "max",
+          "status": "WARNING"
+        },
+        "mean_absolute_heading_error_deg": {
+          "value": 11.8017,
+          "pass": 30.0,
+          "warn": 45.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "uwb_rmse_m": {
+          "value": 0.0789,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        }
+      },
+      "benchmark_overall": "WARNING"
+    },
+    {
+      "scenario": "scenario_07_low_quality_position",
+      "description": "Quality drops below the configured threshold mid-route.",
+      "expectation": "Low quality samples are rejected exactly like invalid ones.",
+      "expected_success": true,
+      "success": true,
+      "completed": true,
+      "final_state": "ARRIVED",
+      "planned_distance_m": 8.7149,
+      "travelled_distance_m": 8.4879,
+      "ground_truth_distance_m": 8.4879,
+      "uwb_measured_distance_m": 18.8946,
+      "wheel_odometry_distance_m": 8.4879,
+      "ideal_path_distance_m": 8.5179,
+      "excess_distance_m": -0.227,
+      "path_efficiency_percent": 102.7,
+      "completion_time_s": 24.9,
+      "destination_error_m": 0.1574,
+      "uwb_rmse_m": 0.0683,
+      "nav_input_rmse_m": 0.1214,
+      "mean_position_error_m": 0.0923,
+      "max_position_error_m": 0.2697,
+      "mean_absolute_heading_error_deg": 10.94,
+      "max_absolute_heading_error_deg": 71.6,
+      "mean_absolute_angular_velocity_radps": 0.2147,
+      "max_absolute_angular_velocity_radps": 1.2947,
+      "motor_command_change_count": 537,
+      "steering_reversal_count": 43,
+      "large_steering_correction_count": 91,
+      "mean_cross_track_error_m": 0.096,
+      "max_cross_track_error_m": 0.3538,
+      "replan_count": 1,
+      "position_loss_events": 1,
+      "position_timeout_events": 1,
+      "samples_received": 250,
+      "samples_valid": 210,
+      "samples_invalid": 40,
+      "samples_dropped": 0,
+      "core_invalid_sample_count": 40,
+      "uwb_position_jumps": 0,
+      "simulation_steps": 1246,
+      "dijkstra_time_us": 2,
+      "route": [
+        2,
+        3,
+        7,
+        11
+      ],
+      "start_node": 2,
+      "destination_node": 11,
+      "benchmarks": {
+        "destination_error_m": {
+          "value": 0.1574,
+          "pass": 0.2,
+          "warn": 0.3,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_cross_track_error_m": {
+          "value": 0.096,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "max_cross_track_error_m": {
+          "value": 0.3538,
+          "pass": 0.8,
+          "warn": 1.5,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "path_efficiency_percent": {
+          "value": 102.6738,
+          "pass": 90.0,
+          "warn": 80.0,
+          "direction": "min",
+          "status": "PASS"
+        },
+        "replan_count": {
+          "value": 1.0,
+          "pass": 0.0,
+          "warn": 2.0,
+          "direction": "max",
+          "status": "WARNING"
+        },
+        "position_loss_events": {
+          "value": 1.0,
+          "pass": 0.0,
+          "warn": 1.0,
+          "direction": "max",
+          "status": "WARNING"
+        },
+        "mean_absolute_heading_error_deg": {
+          "value": 10.9369,
+          "pass": 30.0,
+          "warn": 45.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "uwb_rmse_m": {
+          "value": 0.0683,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        }
+      },
+      "benchmark_overall": "WARNING"
+    },
+    {
+      "scenario": "scenario_08_position_jump",
+      "description": "Measured position jumps ~1.5 m away from the true pose.",
+      "expectation": "Deviation is confirmed after 500 ms and the route is replanned.",
+      "expected_success": true,
+      "success": true,
+      "completed": true,
+      "final_state": "ARRIVED",
+      "planned_distance_m": 8.7149,
+      "travelled_distance_m": 8.7041,
+      "ground_truth_distance_m": 8.7041,
+      "uwb_measured_distance_m": 22.7184,
+      "wheel_odometry_distance_m": 8.7041,
+      "ideal_path_distance_m": 8.5179,
+      "excess_distance_m": -0.0107,
+      "path_efficiency_percent": 100.1,
+      "completion_time_s": 25.98,
+      "destination_error_m": 0.169,
+      "uwb_rmse_m": 0.4235,
+      "nav_input_rmse_m": 0.4235,
+      "mean_position_error_m": 0.17,
+      "max_position_error_m": 1.6028,
+      "mean_absolute_heading_error_deg": 26.34,
+      "max_absolute_heading_error_deg": 171.08,
+      "mean_absolute_angular_velocity_radps": 0.4091,
+      "max_absolute_angular_velocity_radps": 2.2,
+      "motor_command_change_count": 779,
+      "steering_reversal_count": 25,
+      "large_steering_correction_count": 281,
+      "mean_cross_track_error_m": 0.1459,
+      "max_cross_track_error_m": 0.9895,
+      "replan_count": 1,
+      "position_loss_events": 0,
+      "position_timeout_events": 0,
+      "samples_received": 260,
+      "samples_valid": 260,
+      "samples_invalid": 0,
+      "samples_dropped": 0,
+      "core_invalid_sample_count": 0,
+      "uwb_position_jumps": 1,
+      "simulation_steps": 1300,
+      "dijkstra_time_us": 1,
+      "route": [
+        2,
+        3,
+        7,
+        11
+      ],
+      "start_node": 2,
+      "destination_node": 11,
+      "benchmarks": {
+        "destination_error_m": {
+          "value": 0.169,
+          "pass": 0.2,
+          "warn": 0.3,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_cross_track_error_m": {
+          "value": 0.1459,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "max_cross_track_error_m": {
+          "value": 0.9895,
+          "pass": 0.8,
+          "warn": 1.5,
+          "direction": "max",
+          "status": "WARNING"
+        },
+        "path_efficiency_percent": {
+          "value": 100.1235,
+          "pass": 90.0,
+          "warn": 80.0,
+          "direction": "min",
+          "status": "PASS"
+        },
+        "replan_count": {
+          "value": 1.0,
+          "pass": 0.0,
+          "warn": 2.0,
+          "direction": "max",
+          "status": "WARNING"
+        },
+        "position_loss_events": {
+          "value": 0.0,
+          "pass": 0.0,
+          "warn": 1.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_absolute_heading_error_deg": {
+          "value": 26.3372,
+          "pass": 30.0,
+          "warn": 45.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "uwb_rmse_m": {
+          "value": 0.4235,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "FAIL"
+        }
+      },
+      "benchmark_overall": "FAIL"
+    },
+    {
+      "scenario": "scenario_09_route_deviation",
+      "description": "Trolley is physically pushed off the corridor (plant disturbance).",
+      "expectation": "Cross-track error exceeds the replan threshold and Dijkstra runs again.",
+      "expected_success": true,
+      "success": true,
+      "completed": true,
+      "final_state": "ARRIVED",
+      "planned_distance_m": 8.7149,
+      "travelled_distance_m": 8.855,
+      "ground_truth_distance_m": 8.855,
+      "uwb_measured_distance_m": 17.7207,
+      "wheel_odometry_distance_m": 6.9355,
+      "ideal_path_distance_m": 7.465,
+      "excess_distance_m": 0.1402,
+      "path_efficiency_percent": 98.4,
+      "completion_time_s": 22.3,
+      "destination_error_m": 0.1537,
+      "uwb_rmse_m": 0.1312,
+      "nav_input_rmse_m": 0.1312,
+      "mean_position_error_m": 0.0634,
+      "max_position_error_m": 1.9138,
+      "mean_absolute_heading_error_deg": 34.34,
+      "max_absolute_heading_error_deg": 178.64,
+      "mean_absolute_angular_velocity_radps": 0.465,
+      "max_absolute_angular_velocity_radps": 2.2,
+      "motor_command_change_count": 754,
+      "steering_reversal_count": 13,
+      "large_steering_correction_count": 301,
+      "mean_cross_track_error_m": 0.1928,
+      "max_cross_track_error_m": 0.9049,
+      "replan_count": 1,
+      "position_loss_events": 0,
+      "position_timeout_events": 0,
+      "samples_received": 224,
+      "samples_valid": 224,
+      "samples_invalid": 0,
+      "samples_dropped": 0,
+      "core_invalid_sample_count": 0,
+      "uwb_position_jumps": 0,
+      "simulation_steps": 1116,
+      "dijkstra_time_us": 1,
+      "route": [
+        6,
+        10,
+        11
+      ],
+      "start_node": 6,
+      "destination_node": 11,
+      "benchmarks": {
+        "destination_error_m": {
+          "value": 0.1537,
+          "pass": 0.2,
+          "warn": 0.3,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_cross_track_error_m": {
+          "value": 0.1928,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "max_cross_track_error_m": {
+          "value": 0.9049,
+          "pass": 0.8,
+          "warn": 1.5,
+          "direction": "max",
+          "status": "WARNING"
+        },
+        "path_efficiency_percent": {
+          "value": 98.417,
+          "pass": 90.0,
+          "warn": 80.0,
+          "direction": "min",
+          "status": "PASS"
+        },
+        "replan_count": {
+          "value": 1.0,
+          "pass": 0.0,
+          "warn": 2.0,
+          "direction": "max",
+          "status": "WARNING"
+        },
+        "position_loss_events": {
+          "value": 0.0,
+          "pass": 0.0,
+          "warn": 1.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_absolute_heading_error_deg": {
+          "value": 34.3438,
+          "pass": 30.0,
+          "warn": 45.0,
+          "direction": "max",
+          "status": "WARNING"
+        },
+        "uwb_rmse_m": {
+          "value": 0.1312,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        }
+      },
+      "benchmark_overall": "WARNING"
+    },
+    {
+      "scenario": "scenario_10_destination_change",
+      "description": "Destination is changed while the trolley is en route.",
+      "expectation": "The new destination triggers a replan and the trolley diverts.",
+      "expected_success": true,
+      "success": true,
+      "completed": true,
+      "final_state": "ARRIVED",
+      "planned_distance_m": 7.4578,
+      "travelled_distance_m": 7.346,
+      "ground_truth_distance_m": 7.346,
+      "uwb_measured_distance_m": 13.134,
+      "wheel_odometry_distance_m": 7.346,
+      "ideal_path_distance_m": 7.3179,
+      "excess_distance_m": -0.1118,
+      "path_efficiency_percent": 101.5,
+      "completion_time_s": 17.46,
+      "destination_error_m": 0.1136,
+      "uwb_rmse_m": 0.0662,
+      "nav_input_rmse_m": 0.0662,
+      "mean_position_error_m": 0.0582,
+      "max_position_error_m": 0.1603,
+      "mean_absolute_heading_error_deg": 9.98,
+      "max_absolute_heading_error_deg": 71.6,
+      "mean_absolute_angular_velocity_radps": 0.1942,
+      "max_absolute_angular_velocity_radps": 1.2947,
+      "motor_command_change_count": 378,
+      "steering_reversal_count": 25,
+      "large_steering_correction_count": 57,
+      "mean_cross_track_error_m": 0.1028,
+      "max_cross_track_error_m": 0.3538,
+      "replan_count": 1,
+      "position_loss_events": 0,
+      "position_timeout_events": 0,
+      "samples_received": 175,
+      "samples_valid": 175,
+      "samples_invalid": 0,
+      "samples_dropped": 0,
+      "core_invalid_sample_count": 0,
+      "uwb_position_jumps": 0,
+      "simulation_steps": 874,
+      "dijkstra_time_us": 1,
+      "route": [
+        2,
+        3,
+        4
+      ],
+      "start_node": 2,
+      "destination_node": 4,
+      "benchmarks": {
+        "destination_error_m": {
+          "value": 0.1136,
+          "pass": 0.2,
+          "warn": 0.3,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_cross_track_error_m": {
+          "value": 0.1028,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "max_cross_track_error_m": {
+          "value": 0.3538,
+          "pass": 0.8,
+          "warn": 1.5,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "path_efficiency_percent": {
+          "value": 101.522,
+          "pass": 90.0,
+          "warn": 80.0,
+          "direction": "min",
+          "status": "PASS"
+        },
+        "replan_count": {
+          "value": 1.0,
+          "pass": 0.0,
+          "warn": 2.0,
+          "direction": "max",
+          "status": "WARNING"
+        },
+        "position_loss_events": {
+          "value": 0.0,
+          "pass": 0.0,
+          "warn": 1.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_absolute_heading_error_deg": {
+          "value": 9.9802,
+          "pass": 30.0,
+          "warn": 45.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "uwb_rmse_m": {
+          "value": 0.0662,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        }
+      },
+      "benchmark_overall": "WARNING"
+    },
+    {
+      "scenario": "scenario_11_unreachable_destination",
+      "description": "Destination cannot be reached (isolated node added at runtime).",
+      "expectation": "Dijkstra reports no route, the FSM enters ERROR and motors stay stopped.",
+      "expected_success": false,
+      "success": false,
+      "completed": true,
+      "final_state": "ERROR",
+      "planned_distance_m": 0.0,
+      "travelled_distance_m": 0.0,
+      "ground_truth_distance_m": 0.0,
+      "uwb_measured_distance_m": 0.0,
+      "wheel_odometry_distance_m": 0.0,
+      "ideal_path_distance_m": 0,
+      "excess_distance_m": 0.0,
+      "path_efficiency_percent": 0.0,
+      "completion_time_s": 0.02,
+      "destination_error_m": 0.0,
+      "uwb_rmse_m": 0.0071,
+      "nav_input_rmse_m": 0.0071,
+      "mean_position_error_m": 0.0071,
+      "max_position_error_m": 0.0071,
+      "mean_absolute_heading_error_deg": 0.0,
+      "max_absolute_heading_error_deg": 0.0,
+      "mean_absolute_angular_velocity_radps": 0.0,
+      "max_absolute_angular_velocity_radps": 0.0,
+      "motor_command_change_count": 0,
+      "steering_reversal_count": 0,
+      "large_steering_correction_count": 0,
+      "mean_cross_track_error_m": 0.0,
+      "max_cross_track_error_m": 0.0,
+      "replan_count": 0,
+      "position_loss_events": 0,
+      "position_timeout_events": 0,
+      "samples_received": 1,
+      "samples_valid": 1,
+      "samples_invalid": 0,
+      "samples_dropped": 0,
+      "core_invalid_sample_count": 0,
+      "uwb_position_jumps": 0,
+      "simulation_steps": 1,
+      "dijkstra_time_us": 1,
+      "route": [],
+      "start_node": -1,
+      "destination_node": 99,
+      "benchmarks": {
+        "destination_error_m": {
+          "value": 0.0,
+          "pass": 0.2,
+          "warn": 0.3,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_cross_track_error_m": {
+          "value": 0.0,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "max_cross_track_error_m": {
+          "value": 0.0,
+          "pass": 0.8,
+          "warn": 1.5,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "path_efficiency_percent": {
+          "value": 0.0,
+          "pass": 90.0,
+          "warn": 80.0,
+          "direction": "min",
+          "status": "FAIL"
+        },
+        "replan_count": {
+          "value": 0.0,
+          "pass": 0.0,
+          "warn": 2.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "position_loss_events": {
+          "value": 0.0,
+          "pass": 0.0,
+          "warn": 1.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_absolute_heading_error_deg": {
+          "value": 0.0,
+          "pass": 30.0,
+          "warn": 45.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "uwb_rmse_m": {
+          "value": 0.0071,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        }
+      },
+      "benchmark_overall": "FAIL"
+    },
+    {
+      "scenario": "scenario_12_emergency_stop",
+      "description": "Software emergency stop while navigating, then recovery.",
+      "expectation": "Motors are cut instantly; after clearing, navigation resumes safely.",
+      "expected_success": true,
+      "success": true,
+      "completed": true,
+      "final_state": "ARRIVED",
+      "planned_distance_m": 8.7149,
+      "travelled_distance_m": 8.4528,
+      "ground_truth_distance_m": 8.4528,
+      "uwb_measured_distance_m": 18.4589,
+      "wheel_odometry_distance_m": 8.4528,
+      "ideal_path_distance_m": 8.5179,
+      "excess_distance_m": -0.262,
+      "path_efficiency_percent": 103.1,
+      "completion_time_s": 24.48,
+      "destination_error_m": 0.1104,
+      "uwb_rmse_m": 0.0677,
+      "nav_input_rmse_m": 0.0677,
+      "mean_position_error_m": 0.0599,
+      "max_position_error_m": 0.1763,
+      "mean_absolute_heading_error_deg": 11.54,
+      "max_absolute_heading_error_deg": 75.98,
+      "mean_absolute_angular_velocity_radps": 0.2193,
+      "max_absolute_angular_velocity_radps": 1.3952,
+      "motor_command_change_count": 583,
+      "steering_reversal_count": 34,
+      "large_steering_correction_count": 101,
+      "mean_cross_track_error_m": 0.0811,
+      "max_cross_track_error_m": 0.3538,
+      "replan_count": 0,
+      "position_loss_events": 0,
+      "position_timeout_events": 0,
+      "samples_received": 245,
+      "samples_valid": 245,
+      "samples_invalid": 0,
+      "samples_dropped": 0,
+      "core_invalid_sample_count": 0,
+      "uwb_position_jumps": 0,
+      "simulation_steps": 1225,
+      "dijkstra_time_us": 2,
+      "route": [
+        2,
+        3,
+        7,
+        11
+      ],
+      "start_node": 2,
+      "destination_node": 11,
+      "benchmarks": {
+        "destination_error_m": {
+          "value": 0.1104,
+          "pass": 0.2,
+          "warn": 0.3,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_cross_track_error_m": {
+          "value": 0.0811,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "max_cross_track_error_m": {
+          "value": 0.3538,
+          "pass": 0.8,
+          "warn": 1.5,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "path_efficiency_percent": {
+          "value": 103.1,
+          "pass": 90.0,
+          "warn": 80.0,
+          "direction": "min",
+          "status": "PASS"
+        },
+        "replan_count": {
+          "value": 0.0,
+          "pass": 0.0,
+          "warn": 2.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "position_loss_events": {
+          "value": 0.0,
+          "pass": 0.0,
+          "warn": 1.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_absolute_heading_error_deg": {
+          "value": 11.5373,
+          "pass": 30.0,
+          "warn": 45.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "uwb_rmse_m": {
+          "value": 0.0677,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        }
+      },
+      "benchmark_overall": "PASS"
+    },
+    {
+      "scenario": "scenario_13_invalid_samples",
+      "description": "Positioning flags samples as invalid for 4 s mid-route.",
+      "expectation": "Invalid samples are rejected; the position ages out and navigation recovers.",
+      "expected_success": true,
+      "success": true,
+      "completed": true,
+      "final_state": "ARRIVED",
+      "planned_distance_m": 8.7149,
+      "travelled_distance_m": 8.1913,
+      "ground_truth_distance_m": 8.1913,
+      "uwb_measured_distance_m": 16.638,
+      "wheel_odometry_distance_m": 8.1913,
+      "ideal_path_distance_m": 8.7162,
+      "excess_distance_m": -0.5235,
+      "path_efficiency_percent": 106.4,
+      "completion_time_s": 21.7,
+      "destination_error_m": 0.1703,
+      "uwb_rmse_m": 0.0674,
+      "nav_input_rmse_m": 0.0725,
+      "mean_position_error_m": 0.0625,
+      "max_position_error_m": 0.1991,
+      "mean_absolute_heading_error_deg": 15.3,
+      "max_absolute_heading_error_deg": 85.36,
+      "mean_absolute_angular_velocity_radps": 0.2993,
+      "max_absolute_angular_velocity_radps": 1.5449,
+      "motor_command_change_count": 582,
+      "steering_reversal_count": 21,
+      "large_steering_correction_count": 157,
+      "mean_cross_track_error_m": 0.1524,
+      "max_cross_track_error_m": 0.3707,
+      "replan_count": 0,
+      "position_loss_events": 0,
+      "position_timeout_events": 0,
+      "samples_received": 218,
+      "samples_valid": 200,
+      "samples_invalid": 18,
+      "samples_dropped": 0,
+      "core_invalid_sample_count": 18,
+      "uwb_position_jumps": 0,
+      "simulation_steps": 1086,
+      "dijkstra_time_us": 1,
+      "route": [
+        1,
+        2,
+        6,
+        10,
+        11
+      ],
+      "start_node": 1,
+      "destination_node": 11,
+      "benchmarks": {
+        "destination_error_m": {
+          "value": 0.1703,
+          "pass": 0.2,
+          "warn": 0.3,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_cross_track_error_m": {
+          "value": 0.1524,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "max_cross_track_error_m": {
+          "value": 0.3707,
+          "pass": 0.8,
+          "warn": 1.5,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "path_efficiency_percent": {
+          "value": 106.3914,
+          "pass": 90.0,
+          "warn": 80.0,
+          "direction": "min",
+          "status": "PASS"
+        },
+        "replan_count": {
+          "value": 0.0,
+          "pass": 0.0,
+          "warn": 2.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "position_loss_events": {
+          "value": 0.0,
+          "pass": 0.0,
+          "warn": 1.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_absolute_heading_error_deg": {
+          "value": 15.2995,
+          "pass": 30.0,
+          "warn": 45.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "uwb_rmse_m": {
+          "value": 0.0674,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        }
+      },
+      "benchmark_overall": "PASS"
+    },
+    {
+      "scenario": "scenario_14_frozen_position",
+      "description": "UWB output freezes for 3 s while the trolley keeps moving.",
+      "expectation": "A frozen position is treated as stale data: navigation stops or replans safely.",
+      "expected_success": true,
+      "success": true,
+      "completed": true,
+      "final_state": "ARRIVED",
+      "planned_distance_m": 8.7149,
+      "travelled_distance_m": 8.7197,
+      "ground_truth_distance_m": 8.7197,
+      "uwb_measured_distance_m": 18.2402,
+      "wheel_odometry_distance_m": 8.7197,
+      "ideal_path_distance_m": 8.7162,
+      "excess_distance_m": 0.0048,
+      "path_efficiency_percent": 99.9,
+      "completion_time_s": 26.88,
+      "destination_error_m": 0.1236,
+      "uwb_rmse_m": 0.1628,
+      "nav_input_rmse_m": 0.1628,
+      "mean_position_error_m": 0.0987,
+      "max_position_error_m": 0.7153,
+      "mean_absolute_heading_error_deg": 20.47,
+      "max_absolute_heading_error_deg": 155.74,
+      "mean_absolute_angular_velocity_radps": 0.3426,
+      "max_absolute_angular_velocity_radps": 2.2,
+      "motor_command_change_count": 740,
+      "steering_reversal_count": 20,
+      "large_steering_correction_count": 236,
+      "mean_cross_track_error_m": 0.1677,
+      "max_cross_track_error_m": 0.4764,
+      "replan_count": 0,
+      "position_loss_events": 0,
+      "position_timeout_events": 0,
+      "samples_received": 269,
+      "samples_valid": 269,
+      "samples_invalid": 0,
+      "samples_dropped": 0,
+      "core_invalid_sample_count": 0,
+      "uwb_position_jumps": 0,
+      "simulation_steps": 1345,
+      "dijkstra_time_us": 1,
+      "route": [
+        1,
+        2,
+        6,
+        10,
+        11
+      ],
+      "start_node": 1,
+      "destination_node": 11,
+      "benchmarks": {
+        "destination_error_m": {
+          "value": 0.1236,
+          "pass": 0.2,
+          "warn": 0.3,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_cross_track_error_m": {
+          "value": 0.1677,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "max_cross_track_error_m": {
+          "value": 0.4764,
+          "pass": 0.8,
+          "warn": 1.5,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "path_efficiency_percent": {
+          "value": 99.9447,
+          "pass": 90.0,
+          "warn": 80.0,
+          "direction": "min",
+          "status": "PASS"
+        },
+        "replan_count": {
+          "value": 0.0,
+          "pass": 0.0,
+          "warn": 2.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "position_loss_events": {
+          "value": 0.0,
+          "pass": 0.0,
+          "warn": 1.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "mean_absolute_heading_error_deg": {
+          "value": 20.4659,
+          "pass": 30.0,
+          "warn": 45.0,
+          "direction": "max",
+          "status": "PASS"
+        },
+        "uwb_rmse_m": {
+          "value": 0.1628,
+          "pass": 0.25,
+          "warn": 0.4,
+          "direction": "max",
+          "status": "PASS"
+        }
+      },
+      "benchmark_overall": "PASS"
+    }
+  ],
+  "full_system_hardware_acceptance": "NOT VERIFIED"
+}

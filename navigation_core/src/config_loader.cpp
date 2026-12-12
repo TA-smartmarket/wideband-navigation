@@ -1,6 +1,7 @@
 #include "navigation/config_loader.hpp"
 
 #include <cstdio>
+#include <cmath>
 #include <cstring>
 
 #include "navigation/json_parser.hpp"
@@ -131,6 +132,14 @@ bool loadGraph(const char* text, Graph& out, char* error, std::size_t error_size
                 setError(error, error_size, "graph.json: edge entry is not an object");
                 return false;
             }
+            const auto enabled = edge.member("enabled");
+            if (enabled.valid() && !enabled.isBoolean()) return false;
+            if (enabled.isBoolean() && !enabled.asBool()) continue;
+            // This graph represents straight segments; intermediate geometry must be explicit nodes.
+            if (edge.member("polyline").valid() || edge.member("points").valid()) {
+                setError(error,error_size,"graph: represent polylines as connected intermediate nodes");
+                return false;
+            }
             const int from = edge.member("from").asInt(-1);
             const int to = edge.member("to").asInt(-1);
             if (from < 0 || to < 0) {
@@ -181,6 +190,42 @@ bool loadNavigationConfig(const char* text, NavigationConfig& out, char* error, 
         return false;
     }
     NavigationConfig config;  // start from the tuned defaults
+
+    const JsonValue execution = root.member("execution");
+    if (execution.valid()) {
+        if (!execution.isObject()) return false;
+        auto number = [&](const char* key, float& value) {
+            const auto field = execution.member(key);
+            return !field.valid() || (field.isNumber() && readFloat(execution, key, value));
+        };
+        const auto enabled = execution.member("enabled");
+        if (enabled.valid() && !enabled.isBoolean()) return false;
+        config.execution.enabled = enabled.asBool(false);
+        const auto continuous = execution.member("continuous_motion");
+        if (continuous.valid() && !continuous.isBoolean()) return false;
+        config.execution.continuous_motion = continuous.asBool(false);
+        if (!number("corner_blend_m", config.execution.corner_blend_m) ||
+            !number("tracking_reserve_m", config.execution.tracking_reserve_m)) return false;
+        if (!number("commissioning_speed_mps", config.execution.commissioning_speed_mps) ||
+            !number("max_deceleration_mps2", config.execution.max_deceleration_mps2) ||
+            !number("distance_kp", config.execution.distance_kp) ||
+            !number("distance_tolerance_m", config.execution.distance_tolerance_m) ||
+            !number("heading_tolerance_rad", config.execution.heading_tolerance_rad) ||
+            !number("settled_linear_mps", config.execution.settled_linear_mps) ||
+            !number("settled_angular_radps", config.execution.settled_angular_radps) ||
+            !number("clearance_m", config.execution.clearance_m) ||
+            !number("uwb_correction_gain", config.execution.uwb_correction_gain) ||
+            !number("uwb_correction_step_m", config.execution.uwb_correction_step_m) ||
+            !number("uwb_max_disagreement_m", config.execution.uwb_max_disagreement_m)) return false;
+        for (const char* key : {"settling_ms", "instruction_timeout_ms"}) {
+            const auto value = execution.member(key);
+            if (!value.valid()) continue;
+            const int parsed = value.asInt(-1);
+            if (!value.isNumber() || parsed <= 0 || value.asFloat() != static_cast<float>(parsed)) return false;
+            if (std::strcmp(key, "settling_ms") == 0) config.execution.settling_ms = parsed;
+            else config.execution.instruction_timeout_ms = parsed;
+        }
+    }
 
     const JsonValue position = root.member("position");
     if (position.isObject()) {
@@ -244,6 +289,14 @@ bool loadNavigationConfig(const char* text, NavigationConfig& out, char* error, 
 
     const JsonValue motion = root.member("motion");
     if (motion.isObject()) {
+        for (const char* key : {"max_linear_speed_mps","min_linear_speed_mps","max_angular_speed_radps",
+             "rotate_in_place_threshold_deg","heading_error_slow_deg","heading_kp","max_linear_accel_mps2",
+             "max_angular_accel_radps2","heading_deadband_deg","max_motor_command_change_per_s"}) {
+            const auto value=motion.member(key);
+            if(value.valid() && (!value.isNumber() || !std::isfinite(value.asFloat(NAN)))) {
+                setError(error,error_size,"motion limits must be finite numbers"); return false;
+            }
+        }
         readFloat(motion, "max_linear_speed_mps", config.motion.max_linear_speed_mps);
         readFloat(motion, "min_linear_speed_mps", config.motion.min_linear_speed_mps);
         readFloat(motion, "max_angular_speed_radps", config.motion.max_angular_speed_radps);
@@ -410,6 +463,90 @@ bool loadNavigationConfig(const char* text, NavigationConfig& out, char* error, 
     config.wheel_pid_left.pid.nominal_dt_s = 1.0f / config.control.wheel_rate_hz;
     config.wheel_pid_right.pid.nominal_dt_s = 1.0f / config.control.wheel_rate_hz;
 
+    const JsonValue geometry = root.member("geometry");
+    if (geometry.isObject()) {
+        if (geometry.member("overall_length_m").valid()) {
+            if (!geometry.member("overall_length_m").isNumber()) return false;
+            config.geometry.overall_length_m = geometry.member("overall_length_m").asFloat(NAN);
+        }
+        if (geometry.member("overall_width_m").valid()) {
+            if (!geometry.member("overall_width_m").isNumber()) return false;
+            config.geometry.overall_width_m = geometry.member("overall_width_m").asFloat(NAN);
+        }
+        if (geometry.member("overall_height_m").valid()) {
+            if (!geometry.member("overall_height_m").isNumber()) return false;
+            config.geometry.overall_height_m = geometry.member("overall_height_m").asFloat(NAN);
+        }
+        if (geometry.member("drive_track_width_m").valid()) {
+            if (!geometry.member("drive_track_width_m").isNumber()) return false;
+            config.geometry.drive_track_width_m = geometry.member("drive_track_width_m").asFloat(NAN);
+        }
+        if (geometry.member("effective_track_width_m").valid()) {
+            if (!geometry.member("effective_track_width_m").isNumber()) return false;
+            config.geometry.effective_track_width_m = geometry.member("effective_track_width_m").asFloat(NAN);
+        }
+        if (geometry.member("caster_track_width_m").valid()) {
+            if (!geometry.member("caster_track_width_m").isNumber()) return false;
+            config.geometry.caster_track_width_m = geometry.member("caster_track_width_m").asFloat(NAN);
+        }
+        if (geometry.member("wheelbase_m").valid()) {
+            if (!geometry.member("wheelbase_m").isNumber()) return false;
+            config.geometry.wheelbase_m = geometry.member("wheelbase_m").asFloat(NAN);
+        }
+        if (geometry.member("nominal_wheel_diameter_m").valid()) {
+            if (!geometry.member("nominal_wheel_diameter_m").isNumber()) return false;
+            config.geometry.nominal_wheel_diameter_m = geometry.member("nominal_wheel_diameter_m").asFloat(NAN);
+        }
+        if (geometry.member("left_effective_diameter_m").valid()) {
+            if (!geometry.member("left_effective_diameter_m").isNumber()) return false;
+            config.geometry.left_effective_diameter_m = geometry.member("left_effective_diameter_m").asFloat(NAN);
+        }
+        if (geometry.member("right_effective_diameter_m").valid()) {
+            if (!geometry.member("right_effective_diameter_m").isNumber()) return false;
+            config.geometry.right_effective_diameter_m = geometry.member("right_effective_diameter_m").asFloat(NAN);
+        }
+        if (geometry.member("front_overhang_m").valid()) {
+            if (!geometry.member("front_overhang_m").isNumber()) return false;
+            config.geometry.front_overhang_m = geometry.member("front_overhang_m").asFloat(NAN);
+        }
+        if (geometry.member("rear_overhang_m").valid()) {
+            if (!geometry.member("rear_overhang_m").isNumber()) return false;
+            config.geometry.rear_overhang_m = geometry.member("rear_overhang_m").asFloat(NAN);
+        }
+        if (geometry.member("caster_trail_m").valid()) {
+            if (!geometry.member("caster_trail_m").isNumber()) return false;
+            config.geometry.caster_trail_m = geometry.member("caster_trail_m").asFloat(NAN);
+        }
+        if (geometry.member("uwb_offset_x_m").valid()) {
+            if (!geometry.member("uwb_offset_x_m").isNumber()) return false;
+            config.geometry.uwb_offset_x_m = geometry.member("uwb_offset_x_m").asFloat(NAN);
+        }
+        if (geometry.member("uwb_offset_y_m").valid()) {
+            if (!geometry.member("uwb_offset_y_m").isNumber()) return false;
+            config.geometry.uwb_offset_y_m = geometry.member("uwb_offset_y_m").asFloat(NAN);
+        }
+        if (geometry.member("width_measured").valid()) {
+            if (!geometry.member("width_measured").isBoolean()) return false;
+            config.geometry.width_measured = geometry.member("width_measured").asBool();
+        }
+        if (geometry.member("wheelbase_measured").valid()) {
+            if (!geometry.member("wheelbase_measured").isBoolean()) return false;
+            config.geometry.wheelbase_measured = geometry.member("wheelbase_measured").asBool();
+        }
+        if (geometry.member("overhang_measured").valid()) {
+            if (!geometry.member("overhang_measured").isBoolean()) return false;
+            config.geometry.overhang_measured = geometry.member("overhang_measured").asBool();
+        }
+        if (geometry.member("caster_trail_measured").valid()) {
+            if (!geometry.member("caster_trail_measured").isBoolean()) return false;
+            config.geometry.caster_trail_measured = geometry.member("caster_trail_measured").asBool();
+        }
+        if (geometry.member("uwb_offset_measured").valid()) {
+            if (!geometry.member("uwb_offset_measured").isBoolean()) return false;
+            config.geometry.uwb_offset_measured = geometry.member("uwb_offset_measured").asBool();
+        }
+        applyGeometry(config, config.geometry);
+    }
     const ConfigValidation validation = validateConfig(config);
     if (!validation.valid) {
         setError(error, error_size, "navigation.json: %s", validation.message);

@@ -247,6 +247,15 @@ struct NavigationStatus {
     uint32_t plan_time_us{0};
     int route[kMaxRouteNodes]{};
     int route_length{0};
+    // Additive telemetry; NavState numeric codes and the original C ABI stay stable.
+    const char* execution_state{"IDLE"};
+    const char* execution_error{"none"};
+    uint32_t route_id{0};
+    bool armed{false};
+    int segment_index{0}, current_node{-1}, next_node{-1};
+    float segment_target_m{0}, segment_progress_m{0}, segment_remaining_m{0};
+    float route_progress_m{0}, progress_percent{0};
+    uint64_t elapsed_ms{0};
 };
 
 /// Convert a floating point value to a JSON-safe finite number.

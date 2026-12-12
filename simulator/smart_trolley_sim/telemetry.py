@@ -367,7 +367,7 @@ class MetricsAccumulator:
         #: Supplies (received, valid, invalid, dropped) so the sample accounting is
         #: live rather than only available at finalize().
         self.sample_counter_provider = None
-        self._ideal_path_m = 0.0
+        self._planned_destination: int | None = None
         #: Minimum wheel-command change counted as an activity step.
         self.command_change_epsilon = 0.01
         #: Set by the engine so odometry and timeout events can be folded in.
@@ -466,13 +466,27 @@ class MetricsAccumulator:
             self._previous_motor = None
             self._previous_steering = None
 
-        metrics.planned_distance_m = nav.planned_distance_m
+        # A resumed core session reports only its remaining plan, whereas this
+        # accumulator measures the entire experiment. Preserve the first plan
+        # for the same destination through E-stop/recovery and replans. A new
+        # destination defines a new baseline: distance already driven plus the
+        # new plan. This is a commanded-mission reference, not a global optimum
+        # for a sequence of changing goals.
+        if (nav.state in (NavState.NAVIGATING, NavState.ARRIVED) and
+                nav.route and nav.route[-1] == nav.destination_node and
+                self._planned_destination != nav.destination_node):
+            if self._planned_destination is None:
+                metrics.planned_distance_m = nav.planned_distance_m
+            else:
+                # A destination change is a replan in the core; its original
+                # planned_distance is deliberately unchanged. Use the new route.
+                metrics.planned_distance_m = metrics.ground_truth_distance_m + nav.remaining_distance_m
+            self._planned_destination = nav.destination_node
         metrics.core_invalid_sample_count = nav.invalid_sample_count
         metrics.position_timeout_events = nav.position_loss_events
 
         # Keep the derived figures current so the live panel, the CSV and the final
         # summary never disagree.
-        self._refresh_derived(metrics)
         metrics.replan_count = nav.replan_count
         metrics.position_loss_events = nav.position_loss_events
         metrics.invalid_sample_count = nav.invalid_sample_count
@@ -486,6 +500,8 @@ class MetricsAccumulator:
         # which prints metrics straight from run_to_completion(), agrees with the
         # interactive run about whether the route was actually completed.
         metrics.completed = nav.state in (NavState.ARRIVED, NavState.ERROR)
+        metrics.success = nav.state == NavState.ARRIVED
+        self._refresh_derived(metrics)
 
         if nav.state in (NavState.ARRIVED,):
             metrics.success = True
@@ -529,7 +545,8 @@ class MetricsAccumulator:
         # Path efficiency compares the *whole* plan against the *whole* travelled
         # distance, so it is only meaningful once the route was completed.  On an
         # interrupted run it would report a nonsense figure above 100 %.
-        if (metrics.completed and metrics.ground_truth_distance_m > 1e-6 and
+        metrics.path_efficiency_percent = 0.0
+        if (metrics.success and metrics.ground_truth_distance_m > 1e-6 and
                 metrics.planned_distance_m > 1e-6):
             metrics.path_efficiency_percent = (
                 100.0 * metrics.planned_distance_m / metrics.ground_truth_distance_m

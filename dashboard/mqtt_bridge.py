@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import ssl
 import threading
 import time
 from typing import Any, Callable
@@ -58,7 +59,8 @@ class MqttBridge:
                      time.monotonic() - self._last_rx_monotonic <= DEVICE_STALE_SECONDS)
             return self._broker_connected and self._device_online and fresh
 
-    def connect(self, host: str = "127.0.0.1", port: int = 1883) -> None:
+    def connect(self, host: str = "127.0.0.1", port: int = 1883,
+                username: str = "", password: str = "", tls: bool = False) -> None:
         if mqtt is None:
             raise RuntimeError("paho-mqtt is not installed; install dashboard/requirements.txt")
         if not host or not 1 <= int(port) <= 65535:
@@ -74,6 +76,10 @@ class MqttBridge:
         client.on_connect = self._on_connect
         client.on_disconnect = self._on_disconnect
         client.on_message = self._on_message
+        if username:
+            client.username_pw_set(username, password)
+        if tls:
+            client.tls_set(tls_version=ssl.PROTOCOL_TLS_CLIENT)
         with self._lock:
             self._client = client
             self._broker_connected = False
@@ -183,9 +189,14 @@ class MqttBridge:
             packet = json.loads(text)
             if not isinstance(packet, dict):
                 raise ValueError("MQTT packet is not a JSON object")
+            json.dumps(packet, allow_nan=False)
         except (ValueError, json.JSONDecodeError) as exc:
             self.on_event("MQTT_PACKET_ERROR", str(exc))
             return
-        with self._lock:
-            self._last_rx_monotonic = time.monotonic()
+        # Retained packets and acknowledgements are not live sensor evidence.
+        if getattr(message, "retain", False):
+            return
+        if suffix != "response":
+            with self._lock:
+                self._last_rx_monotonic = time.monotonic()
         self.on_message(packet)

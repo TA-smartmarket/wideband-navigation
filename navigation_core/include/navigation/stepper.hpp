@@ -113,6 +113,9 @@ public:
     /// Clear position, rate and phase (keeps the configuration).
     void reset();
 
+    /// Immediately clear the motion profile without erasing accumulated counts.
+    void halt();
+
     /// Declare the current physical position as step 0.
     void zeroPosition() { position_steps_ = 0; }
 

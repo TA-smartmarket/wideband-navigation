@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <limits>
 
 namespace nav {
 
@@ -21,7 +22,7 @@ bool measurementFromJson(const JsonValue& root, PositionMeasurement& out) {
     }
 
     PositionMeasurement parsed;
-    parsed.schema_version = static_cast<uint32_t>(schema.asInt(static_cast<int>(kSchemaVersion)));
+    parsed.schema_version = static_cast<uint32_t>(schema.asInt(-1));
     if (!root.member("trolley_id").asString(parsed.trolley_id, sizeof(parsed.trolley_id))) {
         return false;
     }
@@ -33,15 +34,18 @@ bool measurementFromJson(const JsonValue& root, PositionMeasurement& out) {
         return false;
     }
     parsed.timestamp_ms = timestamp.asUint64(0);
-    parsed.position.x_m = x.asFloat(0.0f);
-    parsed.position.y_m = y.asFloat(0.0f);
+    const float invalid_number = std::numeric_limits<float>::quiet_NaN();
+    parsed.position.x_m = x.asFloat(invalid_number);
+    parsed.position.y_m = y.asFloat(invalid_number);
     const JsonValue heading = root.member("heading_rad");
     const JsonValue heading_valid = root.member("heading_valid");
-    if (heading.isNumber() && heading_valid.isBoolean()) {
-        parsed.heading_rad = heading.asFloat(0.0f);
+    if (heading_valid.isBoolean()) {
         parsed.heading_valid = heading_valid.asBool(false);
+        if (parsed.heading_valid && !heading.isNumber()) return false;
+        parsed.heading_rad = heading.asFloat(invalid_number);
     }
-    parsed.quality = root.member("quality").asFloat(0.0f);
+    if (!root.member("quality").isNumber() || !root.member("valid").isBoolean()) return false;
+    parsed.quality = root.member("quality").asFloat(invalid_number);
     parsed.valid = root.member("valid").asBool(false);
 
     out = parsed;
@@ -133,13 +137,6 @@ bool SerialPositionProvider::poll(PositionMeasurement& out, uint64_t now_ms) {
     // The loop stops as soon as the transport reports "nothing available".
     std::size_t bytes_read = 0;
     while (bytes_read < kMaxBytesPerPoll) {
-        if (line_length_ >= kLineBufferSize - 1) {
-            // The buffer is full without a newline: the peer is sending
-            // something that is not a position line.  Drop it rather than
-            // corrupting the next parse.
-            line_length_ = 0;
-            ++dropped_lines_;
-        }
         char chunk[64];
         const std::size_t budget = kMaxBytesPerPoll - bytes_read;
         const std::size_t request = budget < sizeof(chunk) ? budget : sizeof(chunk);
@@ -151,6 +148,11 @@ bool SerialPositionProvider::poll(PositionMeasurement& out, uint64_t now_ms) {
         for (std::size_t i = 0; i < read; ++i) {
             const char c = chunk[i];
             if (c == '\n' || c == '\r') {
+                if (discarding_line_) {
+                    discarding_line_ = false;
+                    line_length_ = 0;
+                    continue;
+                }
                 if (line_length_ == 0) {
                     continue;  // tolerate CRLF and blank lines
                 }
@@ -170,11 +172,13 @@ bool SerialPositionProvider::poll(PositionMeasurement& out, uint64_t now_ms) {
                 line_length_ = 0;
                 continue;
             }
+            if (discarding_line_) continue;
             if (line_length_ < kLineBufferSize - 1) {
                 line_buffer_[line_length_++] = c;
             } else {
                 ++dropped_lines_;
                 line_length_ = 0;
+                discarding_line_ = true;
             }
         }
         if (pending_count_ > 0) {

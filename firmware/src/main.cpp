@@ -6,7 +6,7 @@
 //                              latest sample
 //   TaskCommands    (core 0) - parses console commands and flags them for the
 //                              navigation task
-//   TaskTelemetry   (core 0) - formats and publishes telemetry at 5 Hz
+//   TaskTelemetry   (core 0) - formats and publishes telemetry at 2 Hz
 //   TaskNavigation  (core 1) - runs the FSM / path follower at 20 Hz and drives
 //                              the motors
 //
@@ -18,13 +18,16 @@
 #include <Arduino.h>
 
 #include <cstring>
+#include <ctime>
 #include <cmath>
+#include <algorithm>
 
 #include "app_config.hpp"
 #include "app_context.hpp"
 #include "config_store.hpp"
 #include "motor_driver.hpp"
 #include "mqtt_telemetry.hpp"
+#include "wifi_setup.hpp"
 #include "navigation/config_loader.hpp"
 #include "navigation/logging.hpp"
 #include "navigation/position_validator.hpp"
@@ -47,6 +50,19 @@ namespace {
 using namespace firmware;
 
 constexpr EventBits_t kStartupReadyBit = BIT0;
+nav::SceneObstacles navigation_scene;
+
+bool refreshSafeGraph(nav::Graph& graph,const nav::NavigationConfig& config) {
+    static nav::Graph original;
+    char error[160]{};
+    const bool valid=nav::loadGraph(builtinGraphJson(),original,error,sizeof(error)) &&
+        nav::loadSceneObstacles(builtinSceneJson(),navigation_scene,error,sizeof(error)) &&
+        std::fabs(navigation_scene.room_width_m-config.map_width_m)<.001f &&
+        std::fabs(navigation_scene.room_depth_m-config.map_height_m)<.001f &&
+        nav::filterGraphForTrolley(original,navigation_scene,config.geometry,config.execution.clearance_m,graph)>=0;
+    if(valid) context().map_signature=nav::motionMapSignature(original,navigation_scene);
+    return valid;
+}
 
 void waitForStartup(FirmwareContext& ctx) {
     // A missing gate is treated as a fatal setup error, never as permission to
@@ -70,7 +86,55 @@ void serialLogSink(nav::LogLevel level, const char* tag, const char* message) {
         case nav::LogLevel::DEBUG: name = "DEBUG"; break;
         case nav::LogLevel::TRACE: name = "TRACE"; break;
     }
-    serialPrintfLocked("[%s][%s] %s\n", name, tag, message);
+    char line[192];
+    std::snprintf(line, sizeof(line), "[%s][%s] %s\n", name, tag, message);
+    if (context().telemetry != nullptr) context().telemetry->enqueueMessage(line);
+    else serialPrintLocked(line);
+}
+
+void stopForFault(FirmwareContext& ctx, const char* reason) {
+    if (wheelControl().enabled()) wheelControl().stopForFault(reason);
+    else if (StepperMotorDriver* stepper = stepperDriver()) stepper->emergencyStop();
+    else motorDriver().stop();
+    ctx.manual_active = false;
+    ctx.command_manual_update = false;
+    ctx.command_execution = 0;
+    ctx.command_destination = -1;
+    ctx.fsm.cancelNavigation();
+    ctx.telemetry->publishEvent("FAULT", reason);
+}
+
+bool calibrationCommand(const DashboardCommand& command, FirmwareContext& ctx) {
+    const auto state = ctx.fsm.status().state;
+    if (ctx.manual_active || ctx.command_manual_update || ctx.command_destination != -1 ||
+        ctx.command_estop || ctx.command_stop || ctx.fsm.emergencyStopActive() ||
+        state == nav::NavState::NAVIGATING || state == nav::NavState::PLANNING || state == nav::NavState::REPLANNING) return false;
+    return wheelControl().calibrationCommand(command, nav::monotonicMillis());
+}
+
+bool queueExecutionCommand(const DashboardCommand& c, FirmwareContext& ctx) {
+    if (c.kind==DashboardCommandKind::NAVIGATION_ARM || c.kind==DashboardCommandKind::NAVIGATION_START ||
+        c.kind==DashboardCommandKind::NAVIGATION_RESUME) {
+        const uint64_t now=nav::monotonicMillis();
+        if (c.boot_id!=ctx.boot_id || c.map_signature!=ctx.map_signature || c.command_id<=ctx.last_execution_command_id ||
+            c.timestamp_ms>now || now-c.timestamp_ms>350) return true;
+        ctx.last_execution_command_id=c.command_id;
+        ctx.execution_valid_until_ms=c.timestamp_ms+350;
+    }
+    switch (c.kind) {
+        case DashboardCommandKind::MOTION_CONFIGURE:
+            portENTER_CRITICAL(&ctx.motion_config_mux);
+            ctx.requested_motion=c.motion; ctx.requested_execution=c.execution;
+            ctx.motion_config_pending=true;
+            portEXIT_CRITICAL(&ctx.motion_config_mux);
+            return true;
+        case DashboardCommandKind::NAVIGATION_ARM: ctx.command_execution=1; return true;
+        case DashboardCommandKind::NAVIGATION_START: ctx.command_execution=2; return true;
+        case DashboardCommandKind::NAVIGATION_PAUSE: ctx.command_execution=3; return true;
+        case DashboardCommandKind::NAVIGATION_RESUME: ctx.command_execution=4; return true;
+        case DashboardCommandKind::NAVIGATION_CANCEL: ctx.command_cancel=true; return true;
+        default: return false;
+    }
 }
 
 #if NAVIGATION_ENABLE_MQTT_TELEMETRY && NAVIGATION_ENABLE_MQTT_CONTROL && NAVIGATION_ENABLE_MQTT_SERVICE
@@ -78,8 +142,16 @@ void serialLogSink(nav::LogLevel level, const char* tag, const char* message) {
 /// malformed/non-finite values before this function runs, and MQTT is compiled
 /// in only for the protected local-LAN deployment profile.
 void applyMqttDashboardCommand(const DashboardCommand& command, FirmwareContext& ctx) {
-    char response[640]{};
+    if (queueExecutionCommand(command,ctx)) return;
+    char response[4096]{};
     switch (command.kind) {
+        case DashboardCommandKind::GEOMETRY_REPLACE:
+        case DashboardCommandKind::GEOMETRY_SET:
+        case DashboardCommandKind::CALIBRATION_ARM:
+        case DashboardCommandKind::CALIBRATION_MOVE:
+        case DashboardCommandKind::CALIBRATION_HEARTBEAT:
+            std::snprintf(response,sizeof(response),"{\"type\":\"%s\",\"message\":\"calibration command\"}",calibrationCommand(command,ctx)?"ack":"error");
+            break;
         case DashboardCommandKind::HELLO:
             std::snprintf(response, sizeof(response),
                           "{\"type\":\"ack\",\"protocol_version\":%u,\"config_revision\":%lu,\"message\":\"Smart Trolley firmware %s\"}",
@@ -235,7 +307,7 @@ void taskPosition(void*) {
     nav::PositionSourceMode previous_source = ctx.position_source;
     for (;;) {
         nav::PositionMeasurement measurement;
-        const uint64_t now_ms = nav::monotonicMillis();
+        uint64_t now_ms = nav::monotonicMillis();
         if (ctx.position_source != previous_source) {
             last_uwb_received_ms = 0;
             ctx.uwb_received_ms = 0;
@@ -248,14 +320,19 @@ void taskPosition(void*) {
             ctx.position_verified = has_measurement;
             ctx.uwb_fix_valid = false;
         } else if (ctx.position_source == nav::PositionSourceMode::REAL_UWB) {
+            bool new_fix=false;
             nav::PositionMeasurement candidate;
-            if (real_provider.poll(candidate, now_ms)) {
+            const bool received = real_provider.poll(candidate, now_ms);
+            now_ms = nav::monotonicMillis();  // HTTP/network polling may have waited
+            if (received) {
                 const nav::NavigationConfig active = wheelControl().configSnapshot();
                 if (nav::validateMeasurement(candidate, active.position,
                         active.map_width_m, active.map_height_m, now_ms).accepted &&
-                    std::strcmp(candidate.trolley_id, TROLLEY_ID) == 0) {
+                    std::strcmp(candidate.trolley_id, TROLLEY_ID) == 0 &&
+                    (last_uwb_received_ms == 0 || candidate.timestamp_ms > last_uwb.timestamp_ms)) {
                     last_uwb = candidate;
-                    last_uwb_received_ms = now_ms;
+                    new_fix=true;
+                    last_uwb_received_ms = candidate.timestamp_ms;
                     ctx.uwb_x_m = candidate.position.x_m;
                     ctx.uwb_y_m = candidate.position.y_m;
                     ctx.uwb_quality = candidate.quality;
@@ -268,12 +345,17 @@ void taskPosition(void*) {
             ctx.uwb_received_ms = last_uwb_received_ms;
             const bool encoder_ready = wheelControl().odometryMeasurement(measurement, now_ms);
             if (fresh && encoder_ready) {
-                const float dx = measurement.position.x_m - last_uwb.position.x_m;
-                const float dy = measurement.position.y_m - last_uwb.position.y_m;
+                const auto axle = active.geometry.uwb_offset_measured
+                    ? nav::tagToAxle(last_uwb.position.x_m,last_uwb.position.y_m,measurement.heading_rad,active.geometry)
+                    : last_uwb.position;
+                const float dx = measurement.position.x_m - axle.x_m;
+                const float dy = measurement.position.y_m - axle.y_m;
                 ctx.uwb_disagreement_m = std::sqrt(dx * dx + dy * dy);
+                if (new_fix && ctx.uwb_disagreement_m<=active.execution.uwb_max_disagreement_m)
+                    wheelControl().correctGlobalPosition(axle);
             }
             has_measurement = fresh && encoder_ready &&
-                ctx.uwb_disagreement_m <= NAVIGATION_MAX_UWB_ODOMETRY_GAP_M;
+                ctx.uwb_disagreement_m <= active.execution.uwb_max_disagreement_m;
             ctx.position_verified = has_measurement;
         } else {
             ctx.position_verified = false;
@@ -308,6 +390,7 @@ void taskCommands(void*) {
     waitForStartup(ctx);
     char line[SERIAL_LINE_BUFFER];
     std::size_t length = 0;
+    bool discarding_line = false;
     nav::SerialPositionProvider mock_line_parser(nullptr, TROLLEY_ID);
 
     for (;;) {
@@ -331,10 +414,35 @@ void taskCommands(void*) {
         while (Serial.available() > 0) {
             const char c = static_cast<char>(Serial.read());
             if (c == '\n' || c == '\r') {
+                if (discarding_line) {
+                    discarding_line = false;
+                    length = 0;
+                    continue;
+                }
                 if (length == 0) {
                     continue;
                 }
                 line[length] = '\0';
+                if (std::strcmp(line, "WIFI:STATUS") == 0) {
+                    serialPrintfLocked("WIFI: status=%d ip=%s clock=%ld\n",
+                        static_cast<int>(WiFi.status()), WiFi.localIP().toString().c_str(),
+                        static_cast<long>(std::time(nullptr)));
+                    length = 0;
+                    continue;
+                }
+                if (std::strcmp(line, "WIFI:RESET") == 0) {
+                    // USB-only recovery: erase saved network, then restart into setup AP.
+                    Preferences wifi_preferences;
+                    const bool opened = wifi_preferences.begin("trolley-wifi", false);
+                    const bool cleared = opened && wifi_preferences.clear() &&
+                                         wifi_preferences.putBool("force", true) == 1;
+                    if (opened) wifi_preferences.end();
+                    serialPrintlnLocked(cleared ? "WIFI: credentials cleared; restarting" :
+                                               "WIFI: unable to clear credentials");
+                    if (cleared) { delay(100); ESP.restart(); }
+                    length = 0;
+                    continue;
+                }
                 nav::ParsedCommand command;
                 const bool looks_like_position =
                     std::strncmp(line, "POS:", 4) == 0 ||
@@ -343,7 +451,8 @@ void taskCommands(void*) {
                 if (ctx.position_source == nav::PositionSourceMode::EXTERNAL_MOCK_UWB &&
                     looks_like_position) {
                     nav::PositionMeasurement measurement;
-                    if (mock_line_parser.parseLine(line, length, measurement)) {
+                    if (mock_line_parser.parseLine(line, length, measurement) &&
+                        std::strcmp(measurement.trolley_id, TROLLEY_ID) == 0) {
                         ctx.latest_position.publish(measurement, nav::monotonicMillis());
                         ++ctx.position_samples;
                     } else {
@@ -354,7 +463,18 @@ void taskCommands(void*) {
                     DashboardCommand dashboard_command;
                     char dashboard_error[96] = {};
                     if (parseDashboardCommand(line, dashboard_command, dashboard_error, sizeof(dashboard_error))) {
+                        if (queueExecutionCommand(dashboard_command,ctx)) {
+                            length = 0;
+                            continue;
+                        }
                         switch (dashboard_command.kind) {
+                            case DashboardCommandKind::GEOMETRY_REPLACE:
+                            case DashboardCommandKind::GEOMETRY_SET:
+                            case DashboardCommandKind::CALIBRATION_ARM:
+                            case DashboardCommandKind::CALIBRATION_MOVE:
+                            case DashboardCommandKind::CALIBRATION_HEARTBEAT:
+                                serialPrintfLocked("{\"type\":\"%s\",\"message\":\"calibration command\"}\n",calibrationCommand(dashboard_command,ctx)?"ack":"error");
+                                break;
                             case DashboardCommandKind::HELLO:
                                 serialPrintfLocked("{\"type\":\"ack\",\"protocol_version\":%u,\"config_revision\":%lu,\"message\":\"Smart Trolley firmware %s\"}\n",
                                               kDashboardProtocolVersion,
@@ -381,7 +501,7 @@ void taskCommands(void*) {
                                 break;
                             case DashboardCommandKind::CONFIG_GET:
                             {
-                                char config_json[640] = {};
+                                char config_json[4096] = {};
                                 nav::NavigationConfig active = wheelControl().enabled()
                                     ? wheelControl().configSnapshot() : motorDriverConfig();
                                 active.position_source = ctx.position_source;
@@ -471,6 +591,12 @@ void taskCommands(void*) {
                         case nav::CommandKind::START:
                             ctx.command_destination = -2;  // sentinel: "start"
                             break;
+                        case nav::CommandKind::ARM:
+                        case nav::CommandKind::RESUME:
+                            ctx.execution_valid_until_ms=nav::monotonicMillis()+350;
+                            ctx.command_execution=command.kind==nav::CommandKind::ARM?1:4;
+                            break;
+                        case nav::CommandKind::PAUSE: ctx.command_execution=3; break;
                         case nav::CommandKind::STOP:
                             ctx.command_stop = true;
                             break;
@@ -530,11 +656,13 @@ void taskCommands(void*) {
                 length = 0;
                 continue;
             }
+            if (discarding_line) continue;
             if (length < SERIAL_LINE_BUFFER - 1) {
                 line[length++] = c;
             } else {
                 // Overflow: drop the line rather than corrupting the parser.
                 length = 0;
+                discarding_line = true;
                 ++ctx.position_rejected;
             }
         }
@@ -565,6 +693,7 @@ void taskTelemetry(void*) {
         if (ctx.telemetry != nullptr && xSemaphoreTake(ctx.status_mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
             const nav::NavigationStatus status = ctx.fsm.status();
             xSemaphoreGive(ctx.status_mutex);
+            ctx.telemetry->serviceMessages();
             ctx.telemetry->publishJson(status, nav::monotonicMillis());
 #if NAVIGATION_ENABLE_MQTT_TELEMETRY
             // TaskCommands owns PubSubClient::loop()/network I/O. This task
@@ -606,13 +735,58 @@ void taskNavigation(void*) {
 
     TickType_t last_wake = xTaskGetTickCount();
     uint32_t last_loop_us = static_cast<uint32_t>(nav::monotonicNanos() / 1000ull);
+    uint32_t position_sequence = 0;
+    bool wheel_fault_reported = false;
 
     for (;;) {
-        const uint64_t now_ms = nav::monotonicMillis();
+        nav::MotionConfig requested_motion;
+        nav::MotionExecutionConfig requested_execution;
+        portENTER_CRITICAL(&ctx.motion_config_mux);
+        const bool configure_motion=ctx.motion_config_pending && !ctx.command_estop;
+        if(configure_motion) {
+            requested_motion=ctx.requested_motion; requested_execution=ctx.requested_execution;
+            ctx.motion_config_pending=false;
+        }
+        portEXIT_CRITICAL(&ctx.motion_config_mux);
+        if(configure_motion) {
+            const bool idle=!ctx.manual_active && !ctx.command_manual_update && !ctx.fsm.emergencyStopActive() &&
+                ctx.fsm.state()!=nav::NavState::NAVIGATING && !wheelControl().calibrationBusy();
+            auto candidate=ctx.fsm.config(); candidate.motion=requested_motion; candidate.execution=requested_execution;
+            bool ok=idle && nav::validateConfig(candidate).valid &&
+                wheelControl().configureMotion(requested_motion,requested_execution);
+            if(ok) ok=ctx.fsm.setMotionConfig(requested_motion,requested_execution) &&
+                refreshSafeGraph(*const_cast<nav::Graph*>(ctx.fsm.graph()),candidate);
+            if(!ok && idle) stopForFault(ctx, "motion_config");
+            ctx.telemetry->publishEvent("CONFIG",ok?"motion limits applied; save to NVS explicitly":"motion limits rejected");
+        }
+
+        if (wheelControl().enabled()) {
+            const auto active = wheelControl().configSnapshot();
+            if (xSemaphoreTake(ctx.status_mutex, pdMS_TO_TICKS(5)) == pdTRUE) {
+                const auto& g=ctx.fsm.config().geometry;
+                if (g.left_effective_diameter_m!=active.geometry.left_effective_diameter_m ||
+                    g.right_effective_diameter_m!=active.geometry.right_effective_diameter_m ||
+                    g.effective_track_width_m!=active.geometry.effective_track_width_m ||
+                    g.overall_length_m!=active.geometry.overall_length_m || g.overall_width_m!=active.geometry.overall_width_m ||
+                    g.front_overhang_m!=active.geometry.front_overhang_m || g.rear_overhang_m!=active.geometry.rear_overhang_m ||
+                    g.caster_trail_m!=active.geometry.caster_trail_m || g.wheelbase_m!=active.geometry.wheelbase_m) {
+                    ctx.fsm.stopNavigation();
+                    if (!refreshSafeGraph(*const_cast<nav::Graph*>(ctx.fsm.graph()),active)) {
+                        stopForFault(ctx, "geometry_config");
+                    }
+                    ctx.fsm.setGeometry(active.geometry);
+                }
+                xSemaphoreGive(ctx.status_mutex);
+            }
+        }
 
         // --- apply queued commands ---------------------------------------
         if (ctx.command_estop) {
+            ctx.command_execution = 0;
             ctx.command_estop = false;
+            ctx.command_clear_estop = false;
+            ctx.command_manual_update = false;
+            ctx.command_destination = -1;
             // Cut STEP generation/driver enable before the FSM state change.
             // A normal stop is ramped; E-stop must be immediate.
             if (StepperMotorDriver* stepper = stepperDriver()) {
@@ -627,17 +801,25 @@ void taskNavigation(void*) {
         }
         if (ctx.command_clear_estop) {
             ctx.command_clear_estop = false;
+            ctx.manual_active = false;
+            ctx.command_manual_update = false;
             ctx.fsm.clearEmergencyStop();
             if (wheelControl().enabled()) wheelControl().clearEmergencyStop(); else motors.stop();
             ctx.telemetry->publishEvent("ESTOP", "emergency stop cleared (start required)");
         }
         if (ctx.command_cancel) {
+            wheelControl().clearFault();
+            ctx.command_manual_update = false;
+            ctx.command_execution = 0;
             ctx.command_cancel = false;
             ctx.fsm.cancelNavigation();
             ctx.manual_active = false;
             if (wheelControl().enabled()) wheelControl().stop(); else motors.stop();
         }
         if (ctx.command_stop) {
+            wheelControl().clearFault();
+            ctx.command_manual_update = false;
+            ctx.command_execution = 0;
             ctx.command_stop = false;
             ctx.fsm.stopNavigation();
             ctx.manual_active = false;
@@ -649,10 +831,15 @@ void taskNavigation(void*) {
         }
         if (ctx.command_manual_update) {
             ctx.command_manual_update = false;
+            if (ctx.manual_linear_mps == 0 && ctx.manual_angular_radps == 0) wheelControl().clearFault();
             // Transfer actuator ownership only after autonomous motion stops.
             // A heartbeat timeout can therefore never resume the old route.
-            ctx.fsm.stopNavigation();
-            ctx.manual_active = true;
+            if (!ctx.fsm.emergencyStopActive() && !wheelControl().emergencyStopActive() && !wheelControl().faultStopActive()) {
+                if (!ctx.manual_active) ctx.fsm.stopNavigation();
+                ctx.manual_active = true;
+            } else {
+                ctx.manual_active = false;
+            }
         }
         if (ctx.command_position_source >= 0) {
             const int requested = ctx.command_position_source;
@@ -672,6 +859,8 @@ void taskNavigation(void*) {
                                  "real UWB selected; explicit start required");
         }
         if (ctx.command_encoder_zero) {
+            ctx.pose_initialized=false;
+            ctx.pending_pose_reset_count=UINT32_MAX;
             ctx.command_encoder_zero = false;
             ctx.manual_active = false;
             ctx.fsm.stopNavigation();
@@ -690,7 +879,10 @@ void taskNavigation(void*) {
             pose.x_m = ctx.command_pose_x_m;
             pose.y_m = ctx.command_pose_y_m;
             pose.heading_rad = ctx.command_pose_heading_rad;
+            ctx.pose_initialized=false;
+            const uint32_t reset_count=wheelControl().snapshot().pose_reset_count;
             const bool ok = wheelControl().requestOdometryReset(pose, false);
+            ctx.pending_pose_reset_count=ok?reset_count:UINT32_MAX;
             ctx.latest_position.clear();
             ctx.position_verified = false;
             ctx.fsm.notifyPositionStreamLost();
@@ -710,27 +902,63 @@ void taskNavigation(void*) {
             }
         }
 
+        if (wheelControl().enabled()) {
+            const auto wheels=wheelControl().snapshot();
+            if(ctx.pending_pose_reset_count!=UINT32_MAX && wheels.pose_reset_count>ctx.pending_pose_reset_count) {
+                ctx.pose_initialized=true; ctx.pending_pose_reset_count=UINT32_MAX;
+            }
+            const auto& g=ctx.fsm.config().geometry;
+            nav::MotionFeedback feedback;
+            feedback.left_m=wheels.left_encoder.wheel_revolutions*nav::kPi*g.left_effective_diameter_m;
+            feedback.right_m=wheels.right_encoder.wheel_revolutions*nav::kPi*g.right_effective_diameter_m;
+            feedback.position={wheels.odometry.pose.x_m,wheels.odometry.pose.y_m};
+            feedback.heading_rad=wheels.odometry.pose.heading_rad;
+            feedback.linear_mps=wheels.odometry.linear_velocity_mps;
+            feedback.angular_radps=wheels.odometry.angular_velocity_radps;
+            feedback.timestamp_ms=std::min(wheels.left_encoder.timestamp_us,wheels.right_encoder.timestamp_us)/1000;
+            feedback.valid=wheels.encoder_healthy && wheels.odometry.valid;
+            feedback.pose_initialized=ctx.pose_initialized;
+            ctx.fsm.submitMotionFeedback(feedback);
+        }
+        if (ctx.command_execution) {
+            const int action=ctx.command_execution;
+            ctx.command_execution=0;
+            const uint64_t now_ms = nav::monotonicMillis();
+            bool ok=false;
+            if (!ctx.manual_active && !wheelControl().calibrationBusy() &&
+                (action==3 || (now_ms<=ctx.execution_valid_until_ms && NAVIGATION_ENABLE_TASK_WATCHDOG))) {
+                if (action==1) {
+                    wheelControl().clearFault();
+                    ok=!wheelControl().faultStopActive() && ctx.fsm.armNavigation(now_ms);
+                }
+                if (action==2) ok=ctx.fsm.startNavigation();
+                if (action==3) { ctx.fsm.pauseNavigation(); ok=true; }
+                if (action==4) ok=ctx.fsm.resumeNavigation(now_ms);
+            }
+            ctx.telemetry->publishEvent("EXECUTION",ok?"command accepted":"command rejected");
+        }
+
         // --- feed the newest position ------------------------------------
+        if (!wheelControl().faultStopActive()) wheel_fault_reported = false;
+        if (wheelControl().enabled() && wheelControl().faultStopActive() && !wheel_fault_reported) {
+            stopForFault(ctx, wheelControl().snapshot().fault_reason);
+            wheel_fault_reported = true;
+        }
         nav::PositionMeasurement measurement;
         uint64_t received_at_ms = 0;
-        uint32_t sequence = 0;
         const bool source_ready = ctx.position_source == nav::PositionSourceMode::EXTERNAL_MOCK_UWB ||
-                                  ctx.position_verified;
+            (ctx.position_verified && ctx.latest_position.ageMs(nav::monotonicMillis()) <= ctx.fsm.config().position.timeout_ms);
         if (!source_ready && ctx.fsm.status().state == nav::NavState::NAVIGATING) {
             // A missing encoder or disagreeing/stale UWB fix must remove STEP
-            // output immediately. Recovery requires explicit E-stop reset/start.
-            if (wheelControl().enabled()) wheelControl().emergencyStop();
-            else if (StepperMotorDriver* stepper = stepperDriver()) stepper->emergencyStop();
-            else motors.stop();
-            ctx.fsm.emergencyStop();
-            ctx.telemetry->publishEvent("POSITION", "position verification failed; E-stop latched");
+            // output immediately; this fault does not engage the operator's E-stop.
+            stopForFault(ctx, "position_verification");
         }
         if (!source_ready) {
             ctx.fsm.notifyPositionStreamLost();
         }
-        if (source_ready && ctx.latest_position.read(measurement, received_at_ms, sequence)) {
+        if (source_ready && ctx.latest_position.read(measurement, received_at_ms, position_sequence)) {
             const nav::MeasurementStatus status =
-                ctx.fsm.submitPosition(measurement, received_at_ms);
+                ctx.fsm.submitPosition(measurement, nav::monotonicMillis());
             if (status != nav::MeasurementStatus::OK) {
                 ++ctx.position_rejected;
             }
@@ -738,25 +966,34 @@ void taskNavigation(void*) {
 
         // --- one control cycle -------------------------------------------
         if (xSemaphoreTake(ctx.status_mutex, 0) == pdTRUE) {
-            ctx.fsm.update(now_ms);
+            ctx.fsm.update(nav::monotonicMillis());
             xSemaphoreGive(ctx.status_mutex);
         }
         const nav::NavigationStatus& status = ctx.fsm.status();
+        if (status.state==nav::NavState::ERROR && ctx.fsm.config().execution.enabled) {
+            stopForFault(ctx, "navigation_error");
+        }
 
         // Safety gate: the FSM is the single authority on whether motion is
         // allowed, but the motor layer re-checks the emergency stop so a latched
         // E-stop can never be overridden by a stale status field.
+        // Read the heartbeat before the clock: it can advance during this cycle.
+        const uint32_t manual_heartbeat_ms = ctx.manual_heartbeat_ms;
+        const uint32_t manual_now_ms = static_cast<uint32_t>(nav::monotonicMillis());
         const bool manual_timed_out = ctx.manual_active &&
-            static_cast<uint32_t>(now_ms - ctx.manual_heartbeat_ms) > MANUAL_COMMAND_TIMEOUT_MS;
+            static_cast<uint32_t>(manual_now_ms - manual_heartbeat_ms) > MANUAL_COMMAND_TIMEOUT_MS;
         if (manual_timed_out) {
             ctx.manual_active = false;
             if (wheelControl().enabled()) wheelControl().stop(); else motors.stop();
             ctx.telemetry->publishEvent("WATCHDOG", "manual command heartbeat timed out");
         }
-        if (ctx.manual_active && !ctx.fsm.emergencyStopActive()) {
+        if (wheelControl().calibrationBusy() && !ctx.manual_active &&
+            status.state != nav::NavState::NAVIGATING && !ctx.fsm.emergencyStopActive()) {
+            // The 100 Hz wheel task exclusively owns the bounded calibration move.
+        } else if (ctx.manual_active && !ctx.fsm.emergencyStopActive()) {
             const nav::Twist manual_twist{ctx.manual_linear_mps, ctx.manual_angular_radps};
             const nav::MotorCommand manual_motor =
-                nav::twistToMotorCommand(manual_twist, motorDriverConfig().drive);
+                nav::twistToMotorCommand(manual_twist, ctx.fsm.config().drive);
             if (wheelControl().enabled()) {
                 wheelControl().setNormalizedTarget(manual_motor.left, manual_motor.right);
             } else {
@@ -775,7 +1012,8 @@ void taskNavigation(void*) {
         // The high-rate ISR only emits integer GPIO pulses. Advance the
         // float-based motion profile here, in normal task context.
         if (StepperMotorDriver* stepper = stepperDriver()) {
-            stepper->planPulseGenerator(static_cast<float>(NAVIGATION_PERIOD_MS) / 1000.0f);
+            if (!wheelControl().enabled())
+                stepper->planPulseGenerator(static_cast<float>(NAVIGATION_PERIOD_MS) / 1000.0f);
         }
 
         // --- loop timing diagnostics -------------------------------------
@@ -823,7 +1061,10 @@ void setup() {
     // WiFi.begin() is called from Arduino's setup task, matching the stable
     // diagnostic image. TaskMqtt subsequently owns only MQTT socket I/O.
     delay(1200);
+    wifiSetup().begin();
     mqttTelemetry().begin();
+#elif NAVIGATION_POSITION_TRANSPORT == 1 || NAVIGATION_POSITION_TRANSPORT == 2
+    wifiSetup().begin();
 #endif
 
     // 2. Load the configuration BEFORE building the actuator, because
@@ -851,6 +1092,14 @@ void setup() {
         NAV_LOG_ERROR("BOOT", "persisted configuration invalid; halting safely");
         for (;;) delay(1000);
     }
+    // Firmware always requires explicit ARM/START; legacy follower mode is simulator-only.
+    config.execution.enabled=true;
+    if (config.execution.enabled) {
+        if (!refreshSafeGraph(graph,config)) {
+            NAV_LOG_ERROR("BOOT","invalid navigation scene; halting safely");
+            for (;;) delay(1000);
+        }
+    }
     NAV_LOG_INFO("CFG", "%s configuration revision %lu",
                  loaded_persisted_config ? "loaded persisted" : "using repository default",
                  static_cast<unsigned long>(configStore().revision()));
@@ -876,13 +1125,14 @@ void setup() {
                 delay(1000);
             }
         } else {
-            NAV_LOG_INFO("WHEEL", "dual AS5600 + wheel PID initialized at %.0f Hz",
+            NAV_LOG_INFO("WHEEL", "AS5600 buses + wheel PID configured at %.0f Hz; waiting for valid sensor feedback",
                          static_cast<double>(config.control.wheel_rate_hz));
         }
     }
 
     FirmwareContext& ctx = context();
     ctx.position_source = config.position_source;
+    ctx.boot_id=esp_random();
     ctx.status_mutex = xSemaphoreCreateMutex();
     if (ctx.status_mutex == nullptr) {
         NAV_LOG_ERROR("BOOT", "cannot create status mutex; halting with motors stopped");
@@ -911,6 +1161,7 @@ void setup() {
 
     // 4. Initialise the navigation core with the same graph and configuration.
     const nav::ConfigValidation validation = ctx.fsm.begin(&graph, config);
+    ctx.fsm.setMotionScene(config.execution.enabled?&navigation_scene:nullptr);
     if (!validation.valid) {
         NAV_LOG_ERROR("BOOT", "navigation init failed: %s", validation.message);
         motorDriver().stop();
@@ -975,7 +1226,7 @@ void setup() {
 
     ctx.navigation_ready = true;
     NAV_LOG_INFO("BOOT", "ready: motors stopped, waiting for a destination and a valid position");
-    Serial.println("Send: CMD:destination 11   then   CMD:start");
+    Serial.println("Select destination, initialize known pose, then CMD:arm and CMD:start (no automatic movement).");
     Serial.println("Or:   {\"schema_version\":1,\"trolley_id\":\"TROLLEY_01\","
                    "\"frame_id\":\"smart_market_map\",\"timestamp_ms\":1000,"
                    "\"position\":{\"x_m\":0.8,\"y_m\":0.9},\"quality\":0.95,\"valid\":true}");
@@ -987,6 +1238,7 @@ void loop() {
     // keeps the scheduler's default task alive and reports periodic health.
     static uint32_t last_report_ms = 0;
     const uint32_t now = millis();
+    wifiSetup().service();
     if (now - last_report_ms >= 10000) {
         last_report_ms = now;
         FirmwareContext& ctx = context();

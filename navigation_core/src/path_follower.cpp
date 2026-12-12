@@ -90,6 +90,7 @@ void PathFollower::setConfig(const NavigationConfig& config) {
 void PathFollower::reset() {
     has_previous_position_ = false;
     has_heading_ = false;
+    measured_heading_active_ = false;
     heading_rad_ = 0.0f;
     heading_update_count_ = 0;
     seconds_since_correction_ = 0.0f;
@@ -101,6 +102,7 @@ void PathFollower::reset() {
 }
 
 void PathFollower::updateHeading(const Position2D& position, float position_quality) {
+    if (measured_heading_active_) return;
     if (!isFinite(position.x_m) || !isFinite(position.y_m)) {
         return;  // never let a corrupt sample poison the heading
     }
@@ -164,6 +166,7 @@ void PathFollower::setMeasuredHeading(float heading_rad) {
     if (!isFinite(heading_rad)) return;
     heading_rad_ = normalizeAngle(heading_rad);
     has_heading_ = true;
+    measured_heading_active_ = true;
     seconds_since_correction_ = 0.0f;
 }
 
@@ -436,7 +439,8 @@ PathFollowerOutput PathFollower::update(const Position2D& position,
     // estimate itself is valid from the first commanded rotation.  Gating this
     // on `has_heading_` would leave the estimate frozen at its initial value
     // while the trolley spins, so the heading error would never shrink.
-    heading_rad_ = normalizeAngle(heading_rad_ + limited_omega * dt);
+    if (!measured_heading_active_)
+        heading_rad_ = normalizeAngle(heading_rad_ + limited_omega * dt);
     seconds_since_correction_ += dt;
 
     previous_linear_mps_ = limited_linear;

@@ -1,16 +1,22 @@
 #include "mqtt_telemetry.hpp"
+#include "serial_protocol.hpp"
+#include "wifi_setup.hpp"
 
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 
 #include "app_config.hpp"
 #include "navigation/logging.hpp"
+#if NAVIGATION_MQTT_USE_TLS
+#include "mqtt_root_ca.hpp"
+#endif
 
 namespace firmware {
 namespace {
 constexpr uint32_t kReconnectIntervalMs = 5000;
 constexpr uint32_t kKeepAliveIntervalMs = 10000;
-constexpr int32_t kTcpConnectTimeoutMs = 100;
+constexpr int32_t kTcpConnectTimeoutMs = NAVIGATION_MQTT_USE_TLS ? 3000 : 100;
 constexpr uint16_t kMqttKeepAliveSeconds = 15;
 
 bool appendByte(uint8_t* b, std::size_t cap, std::size_t& n, uint8_t v) {
@@ -88,17 +94,28 @@ char* MqttTelemetrySink::pendingBuffer(PendingKind kind) {
 }
 
 void MqttTelemetrySink::startWifi(bool reconnect) {
-    if (NAVIGATION_WIFI_SSID[0] == '\0') {
-        NAV_LOG_ERROR("MQTT", "Wi-Fi SSID is empty; telemetry is disabled");
+    if (!wifiSetup().hasCredentials()) {
+        last_wifi_attempt_ms_ = millis();
+        if (!waiting_for_wifi_setup_logged_) {
+            NAV_LOG_INFO("MQTT", "waiting for Wi-Fi setup on the local ESP32 portal");
+            waiting_for_wifi_setup_logged_ = true;
+        }
         return;
     }
+    waiting_for_wifi_setup_logged_ = false;
     WiFi.mode(WIFI_STA);
     WiFi.setSleep(false);
-    WiFi.begin(NAVIGATION_WIFI_SSID, NAVIGATION_WIFI_PASSWORD);
+    WiFi.begin(wifiSetup().ssid(), wifiSetup().password());
     last_wifi_attempt_ms_ = millis();
     (void)reconnect;
 }
-void MqttTelemetrySink::begin() { startWifi(false); }
+void MqttTelemetrySink::begin() {
+#if NAVIGATION_MQTT_USE_TLS
+    transport_.setCACert(kMqttRootCa);
+    configTime(0, 0, "pool.ntp.org", "time.google.com");
+#endif
+    startWifi(false);
+}
 
 void MqttTelemetrySink::write(const char* text) {
     if (text == nullptr) return;
@@ -177,14 +194,14 @@ bool MqttTelemetrySink::ensureConnected() {
         if (wifi_was_connected_) {
             wifi_was_connected_ = false;
             disconnect();
-            NAV_LOG_WARN("MQTT", "Wi-Fi disconnected from SSID '%s'", NAVIGATION_WIFI_SSID);
+            NAV_LOG_WARN("MQTT", "Wi-Fi disconnected from SSID '%s'", wifiSetup().ssid());
         }
         if (millis() - last_wifi_attempt_ms_ >= kReconnectIntervalMs) startWifi(true);
         return false;
     }
     if (!wifi_was_connected_) {
         wifi_was_connected_ = true;
-        NAV_LOG_INFO("MQTT", "Wi-Fi connected: SSID '%s', IP %s", NAVIGATION_WIFI_SSID, WiFi.localIP().toString().c_str());
+        NAV_LOG_INFO("MQTT", "Wi-Fi connected: SSID '%s', IP %s", wifiSetup().ssid(), WiFi.localIP().toString().c_str());
     }
     if (connection_state_ == ConnectionState::CONNECTED) {
         if (transport_.connected()) return true;
@@ -196,12 +213,31 @@ bool MqttTelemetrySink::ensureConnected() {
     }
     if (millis() - last_mqtt_attempt_ms_ < kReconnectIntervalMs) return false;
     last_mqtt_attempt_ms_ = millis();
+#if NAVIGATION_MQTT_USE_TLS
+    if (std::time(nullptr) < 1700000000) return false;  // wait for certificate-valid clock
+    const bool socket_connected = transport_.connect(NAVIGATION_MQTT_HOST,
+                                                       NAVIGATION_MQTT_PORT, kTcpConnectTimeoutMs);
+#else
     IPAddress ip;
     if (!ip.fromString(NAVIGATION_MQTT_HOST)) {
         NAV_LOG_ERROR("MQTT", "broker host must be a numeric LAN IP: %s", NAVIGATION_MQTT_HOST);
         return false;
     }
-    if (!transport_.connect(ip, NAVIGATION_MQTT_PORT, kTcpConnectTimeoutMs) || !sendConnect()) {
+    const bool socket_connected = transport_.connect(ip, NAVIGATION_MQTT_PORT,
+                                                       kTcpConnectTimeoutMs);
+#endif
+    if (!socket_connected) {
+#if NAVIGATION_MQTT_USE_TLS
+        char tls_error[96]{};
+        transport_.lastError(tls_error, sizeof(tls_error));
+        NAV_LOG_WARN("MQTT", "TLS socket connect failed: %s", tls_error);
+#else
+        NAV_LOG_WARN("MQTT", "broker TCP connect failed");
+#endif
+        disconnect();
+        return false;
+    }
+    if (!sendConnect()) {
         disconnect();
         return false;
     }
@@ -218,6 +254,8 @@ bool MqttTelemetrySink::processPacket(uint8_t header, const uint8_t* data, std::
         return true;
     }
     if (type != 3u) return true;
+    if ((header & 0x01u) != 0u) return true;  // never replay retained motor commands
+    if ((header & 0x08u) != 0u) return true;  // duplicate publish cannot restart a mission
     if (size < 2u) return false;
     const std::size_t topic_size = (static_cast<std::size_t>(data[0]) << 8u) | data[1];
     if (topic_size == 0u || topic_size + 2u > size || topic_size >= 128u) return false;
@@ -258,10 +296,19 @@ void MqttTelemetrySink::readPackets() {
 void MqttTelemetrySink::queueCommand(const char* topic, const uint8_t* payload, unsigned int length) {
 #if NAVIGATION_ENABLE_MQTT_CONTROL
     if (topic == nullptr || payload == nullptr || std::strcmp(topic, command_topic_) != 0 || length == 0 || length >= sizeof(pending_command_)) return;
+    char command_text[SERIAL_LINE_BUFFER]{};
+    std::memcpy(command_text, payload, length);
+    DashboardCommand command;
+    if (!parseDashboardCommand(command_text, command, nullptr, 0)) return;
     portENTER_CRITICAL(&mux_);
+    if (command.kind == DashboardCommandKind::ESTOP) {
+        estop_pending_ = true;
+        command_pending_ = false;
+    } else if (!estop_pending_) {
     std::memcpy(pending_command_, payload, length);
     pending_command_[length] = '\0';
     command_pending_ = true;
+    }
     portEXIT_CRITICAL(&mux_);
 #else
     (void)topic; (void)payload; (void)length;
@@ -272,7 +319,11 @@ bool MqttTelemetrySink::takeCommand(char* destination, std::size_t destination_s
     if (destination == nullptr || destination_size == 0) return false;
     bool found = false;
     portENTER_CRITICAL(&mux_);
-    if (command_pending_) {
+    if (estop_pending_) {
+        std::snprintf(destination, destination_size, "{\"type\":\"estop\",\"protocol_version\":1}");
+        estop_pending_ = false;
+        found = true;
+    } else if (command_pending_) {
         std::strncpy(destination, pending_command_, destination_size - 1);
         destination[destination_size - 1] = '\0';
         command_pending_ = false;

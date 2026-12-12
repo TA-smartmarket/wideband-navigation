@@ -29,6 +29,12 @@ extern "C" {
 /// Handle to one navigation session (opaque to the caller).
 typedef void* nav_handle;
 
+/// Pure engineering calculator. JSON uses SI units; never commands hardware.
+NAV_API int nav_calibration_calculate(const char* config_json, const char* request_json,
+                                      char* output, int output_size);
+NAV_API int nav_calibration_simulate(double left_m, double right_m, double speed_mps,
+                                     char* output, int output_size);
+
 // ---------------------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------------------
@@ -58,6 +64,21 @@ NAV_API int nav_request_destination(nav_handle handle, int node_id);
 
 /// Re-arm the destination held across an emergency stop (the `start` command).
 NAV_API int nav_start(nav_handle handle);
+NAV_API int nav_arm(nav_handle handle, uint64_t now_ms);
+NAV_API void nav_pause(nav_handle handle);
+NAV_API int nav_resume(nav_handle handle, uint64_t now_ms);
+NAV_API void nav_submit_motion_feedback(nav_handle handle, double left_m, double right_m,
+    double x_m, double y_m, double heading_rad, double linear_mps, double angular_radps,
+    uint64_t timestamp_ms, int valid);
+/// Metric plan and executable instructions from the same planner as firmware.
+NAV_API int nav_motion_plan(nav_handle handle, int start, int destination, double heading_rad,
+                            char* output, int output_size);
+NAV_API int nav_motion_plan_from_pose(nav_handle handle, int start, int destination, double heading_rad,
+                                     double x_m, double y_m, char* output, int output_size);
+NAV_API int nav_set_cruise_speed(nav_handle handle, double speed_mps);
+/// Simulation sensor boundary: AS5600 samples use the portable tracker and odometry.
+NAV_API int nav_submit_encoders(nav_handle handle, int left_raw, int right_raw, uint64_t timestamp_us);
+NAV_API uint32_t nav_map_signature(const char* graph_json, const char* scene_json);
 
 /// Cancel navigation (the `cancel_navigation` command).
 NAV_API void nav_cancel(nav_handle handle);

@@ -1,0 +1,19 @@
+[Unit]
+Description=Smart Trolley navigation dashboard
+After=network-online.target mosquitto.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wideband
+WorkingDirectory=/home/wideband/trolley-navigation
+ExecStart=/home/wideband/trolley-navigation/run-dashboard.sh
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/home/wideband/trolley-navigation
+
+[Install]
+WantedBy=multi-user.target

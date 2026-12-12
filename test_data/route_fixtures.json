@@ -16,7 +16,7 @@
         10,
         11
       ],
-      "distance_m": 8.3933,
+      "distance_m": 8.4,
       "reachable": true
     },
     {
@@ -26,9 +26,9 @@
       "route": [
         1,
         2,
-        3,
-        4,
-        8,
+        6,
+        10,
+        11,
         12
       ],
       "distance_m": 10.8,
@@ -40,13 +40,13 @@
       "description": "top-left corner to the checkout row",
       "route": [
         9,
-        10,
-        11,
-        7,
+        5,
+        1,
+        2,
         3,
         4
       ],
-      "distance_m": 10.7933,
+      "distance_m": 10.8,
       "reachable": true
     },
     {
@@ -105,12 +105,12 @@
       "route": [
         4,
         3,
-        7,
-        11,
-        10,
+        2,
+        1,
+        5,
         9
       ],
-      "distance_m": 10.7933,
+      "distance_m": 10.8,
       "reachable": true
     }
   ]

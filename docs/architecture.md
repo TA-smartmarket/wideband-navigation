@@ -1,5 +1,12 @@
 # System Architecture
 
+The physical distance executor is integrated inside the existing FSM, ahead
+of the wheel-velocity PID layer. Original state codes remain compatible;
+instruction states are additive telemetry. See
+[DISTANCE_NAVIGATION.md](DISTANCE_NAVIGATION.md) for the execution path and
+JSON embedding flow. `app_context.cpp` exposes linked JSON symbols rather
+than maintaining hand-edited JSON copies.
+
 ## 1. Layering
 
 The project is split into three layers so that navigation logic exists exactly
@@ -96,7 +103,8 @@ firmware does.
 The firmware also supports AS5600 odometry as the measured position. In
 `real_uwb` mode a fresh, validated UWB sample verifies that odometry before it
 is submitted to the navigation FSM. An encoder failure or excessive UWB gap
-stops STEP output and latches E-stop. The dashboard seeds odometry from the
+stops STEP output and reports a separate FAULT_STOP. Only an operator command
+latches E-stop. The dashboard seeds odometry from the
 operator-selected start node; the operator must place and orient the trolley
 there physically.
 
@@ -107,7 +115,7 @@ flowchart TB
     subgraph C0["Core 0 - communication"]
         TP[TaskPosition<br/>reads JSON, publishes latest]
         TC[TaskCommands<br/>parses console lines]
-        TT[TaskTelemetry<br/>5 Hz JSON telemetry]
+        TT[TaskTelemetry<br/>2 Hz JSON telemetry]
     end
     subgraph C1["Core 1 - control"]
         TN[TaskNavigation<br/>20 Hz FSM + follower + motors]

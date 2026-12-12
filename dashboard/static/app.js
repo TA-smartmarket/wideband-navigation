@@ -16,6 +16,7 @@ let selectedNodeId = null;
 let pointer = null;
 let configRevision = null;
 let telemetryReceivedAt = 0;
+let stationReceivedAt = 0;
 let lastUpdate = performance.now();
 let frames = 0;
 let webgl = null;
@@ -40,7 +41,6 @@ const visualSimulation = {
     waypointIndex: 0,
     running: false,
     lastFrameAt: 0,
-    speedMps: 0.65,
     startRequest: Promise.resolve(),
 };
 const labelWorldPosition = new THREE.Vector3();
@@ -76,7 +76,9 @@ async function request(url, options = {}) {
         ...options,
     });
     if (!response.ok) {
-        const detail = (await response.text()).replaceAll('"', "");
+        const text = await response.text();
+        let detail = text;
+        try { detail = JSON.parse(text).detail ?? text; } catch (_) { /* plain-text response */ }
         throw new Error(detail || `${response.status} ${response.statusText}`);
     }
     return response.headers.get("content-type")?.includes("application/json")
@@ -100,6 +102,7 @@ function selectedNode() {
 }
 function currentPose() {
     const telemetry = state?.telemetry ?? {};
+    if (state?.mode === "simulation" && telemetry.source === "simulation_encoder") return telemetry.pose;
     if (state?.mode === "simulation" && visualSimulation.position) {
         return {
             x_m: visualSimulation.position.x,
@@ -239,7 +242,7 @@ function makeNodeLabel(node, active) {
     context.font = "700 104px Arial, sans-serif";
     context.textBaseline = "middle";
     context.fillText(
-        `${node.id}  ${String(node.name).slice(0, 22)}`,
+        `${node.id}  ${$("show-coordinates")?.checked ? `(${Number(node.x_m).toFixed(2)}, ${Number(node.y_m).toFixed(2)}) m` : String(node.name).slice(0, 22)}`,
         30,
         99,
         900,
@@ -259,6 +262,7 @@ function makeNodeLabel(node, active) {
     );
     sprite.scale.set(1.6, 0.24, 1);
     sprite.position.set(0, 0.28, 0);
+    sprite.visible = $("show-node-labels")?.checked ?? true;
     sprite.userData.screenHeightPx = 20;
     sprite.userData.screenAspect = label.width / label.height;
     sprite.renderOrder = 20;
@@ -616,6 +620,8 @@ function selectedStartNode() {
 }
 
 function simulationStartPosition() {
+    const pose=state?.telemetry?.source==="simulation_encoder" ? state.telemetry.pose : null;
+    if(pose) return {x:Number(pose.x_m),y:Number(pose.y_m),source:"current"};
     const node = selectedStartNode();
     return {
         x: Number(node?.x_m ?? state.map.width_m * 0.1),
@@ -626,9 +632,9 @@ function simulationStartPosition() {
 
 function resetVisualSimulationToStart() {
     if (!state || state.mode !== "simulation") return;
-    const start = simulationStartPosition();
-    visualSimulation.position = new THREE.Vector2(start.x, start.y);
-    visualSimulation.heading = 0;
+    const node = selectedStartNode();
+    visualSimulation.position = new THREE.Vector2(Number(node.x_m),Number(node.y_m));
+    visualSimulation.heading = numeric("pose-heading");
     visualSimulation.waypoints = [];
     visualSimulation.waypointIndex = 0;
     visualSimulation.running = false;
@@ -840,6 +846,8 @@ function initWebgl() {
         const staticWorld = new THREE.Group();
         const graphWorld = new THREE.Group();
         const routeWorld = new THREE.Group();
+        const poseWorld = new THREE.Group();
+        scene.add(poseWorld);
         const robot = createRobot();
         const transform = new TransformControls(camera, renderer.domElement);
         transform.setSize(0.72);
@@ -869,6 +877,7 @@ function initWebgl() {
             staticWorld,
             graphWorld,
             routeWorld,
+            poseWorld,
             robot,
             sun,
             rackObjects: new Map(),
@@ -929,7 +938,7 @@ function resetCamera() {
     const distance =
         (radius / Math.sin(Math.min(verticalFov, horizontalFov) / 2)) * 0.90;
     const centre = new THREE.Vector3(width / 2, height / 2, depth / 2);
-    const direction = new THREE.Vector3(1, 0.95, 1.15).normalize();
+    const direction = new THREE.Vector3(0, 1, 0.08).normalize();
     webgl.camera.position.copy(centre).addScaledVector(direction, distance);
     webgl.controls.target.copy(centre);
     const span = Math.max(width, depth, 1);
@@ -1153,6 +1162,8 @@ function rebuildStatic3d() {
         state.graph,
         selectedId,
         selectedNodeId,
+        $("show-node-labels")?.checked,
+        $("show-coordinates")?.checked,
     ]);
     if (signature === webgl.staticSignature) return;
     webgl.staticSignature = signature;
@@ -1250,6 +1261,7 @@ function rebuildGraph3d() {
     if (!webgl || !state) return;
     const signature = JSON.stringify([
         state.graph.edges,
+        $("show-edge-distances")?.checked,
         state.graph.nodes.map((node) => [node.id, node.x_m, node.y_m]),
     ]);
     if (signature === webgl.graphSignature) return;
@@ -1261,7 +1273,7 @@ function rebuildGraph3d() {
     state.graph.edges.forEach((edge) => {
         const a = byId[edge.from];
         const b = byId[edge.to];
-        if (a && b)
+        if (a && b && edge.enabled !== false)
             webgl.graphWorld.add(
                 makeSegment(
                     [a.x_m, a.y_m],
@@ -1271,6 +1283,11 @@ function rebuildGraph3d() {
                     0.025,
                 ),
             );
+        if (a && b && edge.enabled !== false && $("show-edge-distances")?.checked) {
+            const label = makeRulerLabel(`${Math.hypot(b.x_m-a.x_m,b.y_m-a.y_m).toFixed(2)} m`,0.55);
+            label.position.set((a.x_m+b.x_m)/2,0.16,(a.y_m+b.y_m)/2);
+            webgl.graphWorld.add(label);
+        }
     });
 }
 
@@ -1279,17 +1296,22 @@ function rebuildRoute3d() {
     const byId = Object.fromEntries(
         state.graph.nodes.map((node) => [node.id, node]),
     );
-    const signature = JSON.stringify(
+    const signature = JSON.stringify([state.telemetry?.navigation?.segment_index, state.telemetry?.navigation?.state,
+        route?.segments?.[0],
         (route?.nodes ?? []).map((nodeId) => [
             nodeId,
             byId[nodeId]?.x_m,
             byId[nodeId]?.y_m,
         ]),
-    );
+    ]);
     if (signature === webgl.routeSignature) return;
     webgl.routeSignature = signature;
     clearGroup(webgl.routeWorld);
     if (!route?.nodes?.length) return;
+    const entry=route.segments?.[0];
+    if(entry?.from===-1) webgl.routeWorld.add(makeSegment(
+        [entry.from_x_m,entry.from_y_m],[entry.to_x_m,entry.to_y_m],0.035,
+        state.telemetry?.navigation?.segment_index>0?0x28ba85:0xf5b85d,0.075));
     route.nodes.slice(1).forEach((nodeId, index) => {
         const a = byId[route.nodes[index]];
         const b = byId[nodeId];
@@ -1299,7 +1321,9 @@ function rebuildRoute3d() {
                     [a.x_m, a.y_m],
                     [b.x_m, b.y_m],
                     0.035,
-                    0xf5b85d,
+                    state.telemetry?.navigation?.destination_node === route.nodes.at(-1) &&
+                    (state.telemetry.navigation.state === "ARRIVED" || index+(entry?.from===-1?1:0) < state.telemetry.navigation.segment_index)
+                        ? 0x28ba85 : 0xf5b85d,
                     0.075,
                 ),
             );
@@ -1388,7 +1412,9 @@ function startVisualSimulation() {
     visualSimulation.waypointIndex = 1;
     visualSimulation.running = true;
     state.mission_active = true;
-    visualSimulation.startRequest = request("/api/simulation/start", { method: "POST" }).catch((error) => {
+    visualSimulation.startRequest = saveSimulationSettings().then(() => request("/api/simulation/start", { method: "POST", body: JSON.stringify({
+        start: Number($("route-start").value), destination: Number($("route-destination").value),
+        heading_rad: numeric("pose-heading") }) })).catch((error) => {
         stopVisualSimulation(false);
         toast("Simulasi gagal", error.message, "error");
     });
@@ -1397,7 +1423,7 @@ function startVisualSimulation() {
     setHardwareAvailability();
     toast(
         "Simulasi dimulai",
-        `${$("route-start").selectedOptions[0]?.textContent ?? "A"} → ${$("route-destination").selectedOptions[0]?.textContent ?? "D"}`,
+        `${route.nodes[0]} → ${$("route-destination").selectedOptions[0]?.textContent ?? "D"}`,
     );
 }
 
@@ -1418,37 +1444,17 @@ function stopVisualSimulation(resetToStart = false) {
     setHardwareAvailability();
 }
 
-function updateVisualSimulation(now) {
-    if (!visualSimulation.running || state?.mode !== "simulation") return;
-    const target = visualSimulation.waypoints[visualSimulation.waypointIndex];
-    if (!target || !visualSimulation.position) {
-        stopVisualSimulation(false);
-        toast("Simulasi selesai", "Trolley telah mencapai tujuan.");
-        return;
+function updateVisualSimulation() {
+    if (state?.mode !== "simulation" || state.telemetry?.source !== "simulation_encoder") return;
+    const pose = state.telemetry.pose;
+    if (pose && finite(pose.x_m) && finite(pose.y_m)) {
+        visualSimulation.position = new THREE.Vector2(pose.x_m, pose.y_m);
+        visualSimulation.heading = pose.heading_rad;
+        applyRobotPose(pose.x_m, pose.y_m, pose.heading_rad, false);
     }
-    const deltaSeconds = Math.min(0.05, Math.max(0, (now - visualSimulation.lastFrameAt) / 1000));
-    visualSimulation.lastFrameAt = now;
-    const offset = target.clone().sub(visualSimulation.position);
-    const distance = offset.length();
-    if (distance <= 0.001) {
-        visualSimulation.position.copy(target);
-        visualSimulation.waypointIndex += 1;
-        return;
+    if (["ARRIVED", "ERROR", "EMERGENCY_STOP"].includes(state.telemetry.navigation?.state)) {
+        visualSimulation.running = false;
     }
-    visualSimulation.heading = Math.atan2(offset.y, offset.x);
-    const travel = visualSimulation.speedMps * deltaSeconds;
-    if (travel >= distance) {
-        visualSimulation.position.copy(target);
-        visualSimulation.waypointIndex += 1;
-    } else {
-        visualSimulation.position.addScaledVector(offset.normalize(), travel);
-    }
-    applyRobotPose(
-        visualSimulation.position.x,
-        visualSimulation.position.y,
-        visualSimulation.heading,
-        false,
-    );
 }
 
 function rebuildTrolley3d() {
@@ -2523,19 +2529,76 @@ function drawPidChart() {
     });
 }
 
+const poseTrail = [];
+let poseTrailTimestamp = -1;
+function updatePoseOverlay() {
+    if (!webgl?.poseWorld) return;
+    webgl.routeWorld.visible = $("show-planned-route").checked;
+    const t = state.telemetry ?? {};
+    const odo = state.mode === "simulation" && t.source === "simulation_encoder" ? t.pose
+        : t.encoder_healthy ? t.odometry_pose : null;
+    if (odo && finite(odo.x_m) && finite(odo.y_m) && finite(t.timestamp_ms) && t.timestamp_ms !== poseTrailTimestamp) {
+        if (t.timestamp_ms < poseTrailTimestamp) poseTrail.length = 0;
+        poseTrailTimestamp = t.timestamp_ms;
+        poseTrail.push(new THREE.Vector3(odo.x_m,0.11,odo.y_m));
+        if (poseTrail.length > 300) poseTrail.shift();
+    }
+    clearGroup(webgl.poseWorld);
+    const line = (points,color) => new THREE.Line(new THREE.BufferGeometry().setFromPoints(points),new THREE.LineBasicMaterial({color}));
+    if ($("show-odometry-trail").checked && poseTrail.length > 1) webgl.poseWorld.add(line(poseTrail,0x46e0c4));
+    const uwb = t.uwb_valid === true ? t.uwb_position : null;
+    if (uwb && finite(uwb.x_m) && finite(uwb.y_m)) {
+        const point = new THREE.Vector3(uwb.x_m,0.13,uwb.y_m);
+        if ($("show-uwb").checked) {
+            const marker = new THREE.Mesh(new THREE.SphereGeometry(.06,8,6),new THREE.MeshBasicMaterial({color:0x5f9cff}));
+            marker.position.copy(point); webgl.poseWorld.add(marker);
+        }
+        if (odo && $("show-position-error").checked) webgl.poseWorld.add(line([new THREE.Vector3(odo.x_m,.13,odo.y_m),point],0xff6262));
+    }
+}
+
+function setMotionTelemetry() {
+    updatePoseOverlay();
+    const t=state?.telemetry ?? {};
+    const measured=(value,digits=3) => Number.isFinite(value)?value.toFixed(digits):"N/A";
+    $("wheel-measurements").textContent=`Encoder counts L/R: ${measured(t.left?.encoder_counts,0)} / ${measured(t.right?.encoder_counts,0)} | wheel displacement L/R: ${measured(t.left?.displacement_m)} / ${measured(t.right?.displacement_m)} m | v ${measured(t.measured_linear_mps)} m/s | omega ${measured(t.measured_angular_radps)} rad/s`;
+    const nav = state?.telemetry?.navigation;
+    const output = $("motion-progress");
+    if (output) output.textContent = nav?.route_id
+        ? `${state.mode.toUpperCase()} | ${nav.execution_state} | route ${nav.route_id} | ${Number(nav.route_progress_m).toFixed(2)} / ${Number(nav.planned_distance_m).toFixed(2)} m (${Number(nav.progress_percent).toFixed(1)}%) | remaining ${Number(nav.remaining_distance_m).toFixed(2)} m | segment ${Number(nav.segment_progress_m).toFixed(2)} / ${Number(nav.segment_target_m).toFixed(2)} m | ${(Number(nav.elapsed_ms)/1000).toFixed(1)} s | heading error ${Number(state.telemetry.navigation.heading_error_rad).toFixed(3)} rad | cross-track ${Number(nav.cross_track_error_m).toFixed(3)} m | ${nav.execution_error ?? "none"}`
+        : "N/A | awaiting executor telemetry";
+    const table = $("route-segments");
+    if (!table) return;
+    table.replaceChildren();
+    (route?.segments ?? []).forEach((segment,index) => {
+        const row = document.createElement("tr");
+        const status = !nav?.route_id ? "PLANNED" : nav.state === "ARRIVED" || index < nav.segment_index ? "DONE" : index === nav.segment_index ? nav.execution_state : "PENDING";
+        [`${segment.from} | ${segment.to}`,segment.distance_m.toFixed(2),segment.cumulative_distance_m.toFixed(2),segment.heading_deg.toFixed(1),status].forEach((value) => {
+            const cell = document.createElement("td"); cell.textContent=value; row.append(cell);
+        });
+        table.append(row);
+    });
+}
+
 function setTelemetry() {
+    setMotionTelemetry();
     const telemetry = state.telemetry ?? {};
+    if(state.mode==="simulation" && ["ARRIVED","ERROR","EMERGENCY_STOP"].includes(telemetry.navigation?.state))
+        visualSimulation.running=false;
     const simulationArrived =
         state.mode === "simulation" &&
         visualSimulation.waypoints.length > 0 &&
         visualSimulation.waypointIndex >= visualSimulation.waypoints.length;
-    const navState = state.mode === "simulation"
+    const navState = state.mode === "simulation" && telemetry.source !== "simulation_encoder"
         ? visualSimulation.running
             ? "SIMULATING"
             : simulationArrived
               ? "ARRIVED"
               : "READY"
-        : String(telemetry.navigation?.state ?? telemetry.state ?? telemetry.mode ?? "IDLE");
+        : String(["EMERGENCY_STOP", "ERROR"].includes(telemetry.navigation?.state)
+            ? telemetry.navigation.state
+            : telemetry.fault_stop === true ? "FAULT_STOP"
+            : telemetry.navigation?.execution_state ?? telemetry.navigation?.state ?? telemetry.state ?? telemetry.mode ?? "IDLE");
     const routeDistance = telemetry.route_distance_m;
     const quality = telemetry.uwb_valid === false ? null : telemetry.uwb_quality ?? telemetry.position_quality ?? telemetry.quality;
     const odometry = telemetry.odometry_pose ?? telemetry.odometry;
@@ -2545,13 +2608,17 @@ function setTelemetry() {
     $("uwb").textContent = pointText(uwb);
     $("nav").textContent = pointText(navigation);
     $("position-verification").textContent = state.mode === "simulation"
-        ? "Simulasi visual"
+        ? "Simulasi encoder C++"
         : $("position-source").value === "real_uwb"
           ? telemetry.verified === true
               ? `SESUAI · selisih ${Number(telemetry.disagreement_m ?? 0).toFixed(2)} m`
               : telemetry.uwb_valid === false ? "UWB tidak valid/terlambat · motor berhenti"
                 : "Encoder dan UWB tidak sesuai · motor berhenti"
-          : telemetry.encoder_healthy === true ? "AS5600 sehat" : "Menunggu AS5600";
+          : state.device_config?.encoder_feedback_enabled === false ? "Pembacaan encoder nonaktif di firmware"
+            : telemetry.wheel_timestamp_ms == null ? "Menunggu telemetri encoder"
+              : (state.telemetry_age_ms?.wheel_telemetry ?? Infinity) > 1500 ? "Telemetri encoder terlambat"
+                : telemetry.encoder_healthy === true ? "AS5600 kiri/kanan sehat"
+                  : "Feedback AS5600 gagal · periksa diagnostik encoder";
     $("metric-state").textContent = navState.replaceAll("_", " ");
     $("metric-source").textContent = telemetry.source ?? state.mode;
     $("metric-pose").textContent = pointText(navigation ?? currentPose());
@@ -2564,7 +2631,7 @@ function setTelemetry() {
         ? `${Math.round(Number(quality) * 100)}%`
         : "N/A";
     $("metric-age").textContent = state.mode === "simulation"
-        ? "visual simulation"
+        ? "encoder simulation"
         : state.connection.connected && state.connection.last_rx_age_ms != null
             ? `${state.connection.last_rx_age_ms} ms ago`
             : "belum ada sampel";
@@ -2617,25 +2684,47 @@ function setTelemetry() {
 function setHardwareAvailability() {
     const hardwareMode = state.mode === "hardware";
     const simulationMode = state.mode === "simulation";
-    const connected = hardwareMode && state.connection.connected;
+    const connected = hardwareMode && hardwareControlReady();
+    const estop = state.telemetry?.navigation?.state === "EMERGENCY_STOP";
+    $("reset-start-pose").hidden = !hardwareMode;
+    $("reset-start-hint").hidden = !hardwareMode;
+    $("reset-start-pose").disabled = !connected || missionStarting;
+    $("release-estop").hidden = !hardwareMode || !estop;
+    const navigationReason = !hardwareMode ? ""
+        : !connected ? "START belum tersedia: hubungkan ESP32 dan tunggu telemetri terbaru."
+        : estop ? `E-stop aktif (${state.telemetry?.fault_reason ?? "unknown"}). ${state.telemetry?.fault_reason === "right_tracking" ? "Feedback RPM roda kanan tidak mengikuti target. Periksa encoder kanan. " : ""}Klik RESET E-STOP setelah penyebab diperiksa; reset tidak memulai gerak.`
+        : state.telemetry?.fault_stop === true ? `Motor berhenti: ${state.telemetry?.navigation?.execution_error && state.telemetry.navigation.execution_error !== "none" ? state.telemetry.navigation.execution_error : state.telemetry?.fault_reason ?? "unknown"}. E-stop tidak aktif. Tekan STOP NAVIGATION, lalu periksa penyebab dan posisi trolley sebelum menyiapkan misi ulang.`
+        : state.telemetry?.navigation?.armed === true ? "ARM diterima perangkat. Klik START NAVIGATION dalam 5 detik."
+        : state.telemetry?.source_mode === 1 ? "Mode mock UWB aktif. Untuk trolley fisik pilih Encoder odometry, klik APPLY SOURCE, lalu PREPARE MISSION pada posisi awal yang benar."
+        : state.telemetry?.encoder_healthy === false ? (
+            state.telemetry?.encoder_diagnostics?.left_read?.ok && state.telemetry?.encoder_diagnostics?.right_read?.ok &&
+            (state.telemetry.encoder_diagnostics.left_status & 0x38) === 0x20 &&
+            (state.telemetry.encoder_diagnostics.right_status & 0x38) === 0x20
+                ? "Sensor terbaca, tetapi perhitungan posisi terputus. Letakkan trolley di node awal, lalu PREPARE MISSION untuk menetapkan ulang posisi."
+                : "ARM belum siap: pembacaan encoder belum valid. Lihat diagnostik encoder.")
+        : state.telemetry?.pose_reset_count === 0 ? "Pose awal belum disiapkan. Tempatkan trolley pada node start dan arah yang dipilih, lalu klik PREPARE MISSION sebelum ARM."
+        : state.telemetry?.position_fresh === false ? "ARM belum siap: posisi belum valid/terbaru. Periksa sumber posisi dan PREPARE MISSION."
+        : state.telemetry?.navigation?.destination_node === -1 ? "Tujuan belum dikirim ke perangkat. Pilih start dan tujuan, lalu klik PREPARE MISSION sebelum ARM."
+        : "START menunggu ARM diterima perangkat. PREPARE MISSION, klik ARM, lalu START dalam 5 detik.";
+    $("navigation-readiness").textContent = navigationReason;
     const serialTransport = $("transport").value === "serial";
     $("transport").disabled = !hardwareMode || connected;
     $("port").disabled = !hardwareMode || connected || !serialTransport;
     $("baud").disabled = !hardwareMode || connected || !serialTransport;
     $("refresh-ports").disabled = !hardwareMode || !serialTransport;
     $("connect").disabled = !hardwareMode || connected || (serialTransport && !$("port").value);
-    $("disconnect").disabled = !connected;
+    $("disconnect").disabled = !hardwareMode || !state.connection.connected;
     const selectedSourceMode = ["encoder_odometry", "external_mock_uwb", "real_uwb"].indexOf($("position-source").value);
     const sourceReady = Number.isInteger(state.telemetry?.source_mode) &&
         state.telemetry.source_mode === selectedSourceMode;
     $("send-destination").disabled = simulationMode
         ? !route && !state.mission_active && !visualSimulation.running
-        : !connected || !route || state.mission_active || missionStarting || !sourceReady;
+        : !connected || estop || !route || state.mission_active || missionStarting || !sourceReady;
     $("send-destination").textContent = simulationMode
         ? visualSimulation.running || state.mission_active
             ? "STOP SIMULATION"
             : "START SIMULATION"
-        : "SEND TO TROLLEY";
+        : "PREPARE MISSION";
     $("start-manual").disabled = !connected;
     $("apply-position-source").disabled = !connected;
     $("set-pose").disabled = !connected;
@@ -2644,11 +2733,37 @@ function setHardwareAvailability() {
         .querySelectorAll("[data-command], [data-pid]")
         .forEach((button) => {
             button.disabled = !connected;
+            if (button.dataset.command === "estop") {
+                const known = connected && state.telemetry_age_ms?.telemetry <= 1500;
+                button.disabled = !hardwareMode || !state.connection.connected;
+                button.classList.toggle("estop-latched", known && estop);
+                button.textContent = !known ? "■ E-STOP · ?" : estop ? "■ E-STOP AKTIF" : "■ E-STOP SIAP";
+                button.setAttribute("aria-pressed", known ? String(estop) : "mixed");
+                button.title = !known ? "Status E-stop belum terkonfirmasi."
+                    : estop ? "E-stop terkunci. Klik LEPAS E-STOP di sebelahnya."
+                    : "E-stop belum aktif. Klik untuk menghentikan dan mengunci motor (Space).";
+            }
+            if (button.dataset.command === "navigation.start")
+                button.disabled = !connected || estop || state.telemetry?.navigation?.armed !== true;
+            if (["navigation.arm", "navigation.resume"].includes(button.dataset.command))
+                button.disabled = !connected || estop;
+            if (["navigation.arm", "navigation.start", "navigation.resume"].includes(button.dataset.command))
+                button.title = navigationReason;
+            if (simulationMode && ["navigation.pause","navigation.resume","navigation.cancel"].includes(button.dataset.command))
+                button.disabled = !visualSimulation.running;
         });
     document.querySelectorAll("[data-drive]").forEach((button) => {
         button.disabled = !connected;
     });
     const locked = Boolean(state.mission_active || visualSimulation.running || missionStarting);
+    $("simulation-settings").hidden=!simulationMode;
+    $("simulation-speed").disabled=!simulationMode || locked;
+    $("reset-simulation").disabled=!simulationMode || missionStarting;
+    if(state.simulation && document.activeElement!==$("simulation-speed")) {
+        $("simulation-speed").value=state.simulation.speed_mps;
+        $("simulation-speed-value").textContent=`${Number(state.simulation.speed_mps).toFixed(2)} m/s`;
+    }
+    if(state.simulation && document.activeElement!==$("simulation-time-scale")) $("simulation-time-scale").value=state.simulation.time_scale;
     ["route-start", "route-destination", "position-source", "view-editor"].forEach((id) => { $(id).disabled = locked; });
     $("apply-position-source").disabled = locked || !connected;
     $("set-pose").disabled = locked || !connected;
@@ -2674,6 +2789,15 @@ function setHardwareAvailability() {
 
 function render() {
     if (!state) return;
+    const remoteDashboard = Boolean(state.network?.remote_dashboard);
+    const serialOption = $("transport").querySelector('option[value="serial"]');
+    serialOption.hidden = remoteDashboard;
+    serialOption.disabled = remoteDashboard;
+    $("local-serial-hint").hidden = !remoteDashboard;
+    if (remoteDashboard && $("transport").value === "serial") {
+        $("transport").value = "mqtt";
+        delete $("transport").dataset.userSelected;
+    }
     const connected = Boolean(state.connection.connected);
     if (state.connection?.transport && $("transport").dataset.userSelected !== "true")
         $("transport").value = state.connection.transport;
@@ -2701,7 +2825,9 @@ function render() {
             : "Pilih koneksi untuk mulai";
     const urls = state.network?.dashboard_urls ?? [];
     $("network-hint").textContent = $("transport").value === "mqtt"
-        ? `Broker otomatis · buka dari jaringan: ${urls[0] ?? "alamat LAN laptop port 8000"}`
+        ? state.network?.mqtt_external
+            ? `Broker eksternal · ${state.connection?.endpoint ?? "menunggu koneksi"}`
+            : `Broker otomatis · buka dari jaringan: ${urls[0] ?? "alamat LAN laptop port 8000"}`
         : "Mode USB langsung melalui COM port.";
     $("events").innerHTML = state.events.length
         ? state.events
@@ -2817,6 +2943,9 @@ function scheduleAutoRoute() {
     const signature = JSON.stringify([
         start,
         destination,
+        $("pose-heading").value,
+        state.device_config,
+        state.mode==="simulation" ? state.telemetry?.pose : null,
         state.graph.nodes,
         state.graph.edges,
         obstacleList(),
@@ -2835,9 +2964,14 @@ function scheduleAutoRoute() {
         try {
             const planned = await request("/api/route", {
                 method: "POST",
-                body: JSON.stringify({ start, destination }),
+                body: JSON.stringify({ start, destination, heading_rad: numeric("pose-heading") }),
             });
             if (revision !== autoRouteRevision) return;
+            if (!Array.isArray(planned.segments) ||
+                !Number.isFinite(planned.estimated_translation_time_s) ||
+                !Number.isFinite(planned.estimated_mission_time_s)) {
+                throw new Error("Backend dashboard masih versi lama. Restart dashboard, lalu tekan Ctrl+F5.");
+            }
             route = planned;
             const byId = Object.fromEntries(
                 nodeList().map((node) => [node.id, node]),
@@ -2846,12 +2980,12 @@ function scheduleAutoRoute() {
                 .map((id) => `${id} ${byId[id]?.name ?? ""}`.trim())
                 .join(" → ");
             $("route-result").textContent =
-                `${path} · ${route.distance_m.toFixed(2)} M`;
+                `${path} · ${route.distance_m.toFixed(2)} M · translation ≥ ${route.estimated_translation_time_s.toFixed(1)} s · mission estimate ${route.estimated_mission_time_s.toFixed(1)} s`;
         } catch (error) {
             if (revision !== autoRouteRevision) return;
             route = null;
             $("route-result").textContent =
-                `TIDAK ADA JALUR · ${error.message}`;
+                `PREVIEW RUTE GAGAL · ${error.message}`;
         }
         if (webgl) webgl.routeSignature = "";
         rebuildRoute3d();
@@ -2862,6 +2996,7 @@ function scheduleAutoRoute() {
 
 async function load() {
     state = await request("/api/state");
+    recordStationReceipt();
     nodeOptionSignature = "";
     render();
     if (webgl && !cameraInitialized) {
@@ -2873,6 +3008,12 @@ async function load() {
 
 async function control(type, extra = {}) {
     try {
+        if (state?.mode==="simulation" && ["navigation.pause","navigation.resume","navigation.cancel","navigation.stop"].includes(type)) {
+            const action=type.split(".")[1];
+            const result=await request(`/api/simulation/${action}`,{method:"POST"});
+            if (["cancel","stop"].includes(action)) { visualSimulation.running=false; state.mission_active=false; }
+            return result;
+        }
         const response = await request("/api/control", {
             method: "POST",
             body: JSON.stringify({ type, ...extra }),
@@ -2887,6 +3028,10 @@ async function control(type, extra = {}) {
 }
 
 async function ports() {
+    if (state?.network?.remote_dashboard) {
+        $("port").innerHTML = '<option value="">COM hanya tersedia di dashboard lokal</option>';
+        return;
+    }
     try {
         const list = await request("/api/ports");
         $("port").innerHTML =
@@ -2966,7 +3111,9 @@ function commandFromKeys() {
 }
 
 function holdDrive(key, active) {
-    if (!state?.connection?.connected || state.mode !== "hardware") return;
+    if (!["w", "a", "s", "d", "q", "e"].includes(key)) return;
+    if (active && !hardwareControlReady()) return;
+    if (!active && !held.has(key)) return;
     active ? held.add(key) : held.delete(key);
     document
         .querySelector(`[data-drive="${key}"]`)
@@ -2977,6 +3124,25 @@ function holdDrive(key, active) {
             angular_radps: 0,
             heartbeat: true,
         });
+}
+
+function recordStationReceipt() {
+    stationReceivedAt = performance.now();
+    telemetryReceivedAt = state.connection?.connected && state.connection.last_rx_age_ms != null
+        ? stationReceivedAt - state.connection.last_rx_age_ms : 0;
+}
+
+function hardwareControlReady() {
+    return state?.mode === "hardware" && state.connection?.connected &&
+        stationReceivedAt > 0 && performance.now() - stationReceivedAt <= 1500 &&
+        telemetryReceivedAt > 0 && performance.now() - telemetryReceivedAt <= 1500;
+}
+
+function releaseDrive() {
+    if (!held.size) return;
+    held.clear();
+    document.querySelectorAll("[data-drive]").forEach((button) => button.classList.remove("active"));
+    control("motor.manual", { linear_mps: 0, angular_radps: 0 });
 }
 
 document
@@ -3080,9 +3246,63 @@ $("set-pose").onclick = () =>
     });
 $("route-start").onchange = () => {
     autoRouteSignature = "";
-    resetVisualSimulationToStart();
+    if(!state.simulation?.has_position) resetVisualSimulationToStart();
     syncRobot();
     scheduleAutoRoute();
+};
+$("reset-start-pose").onclick = async () => {
+    if (!hardwareControlReady() || missionStarting) return;
+    const start = selectedStartNode();
+    if (!start) return;
+    const pose = { x_m: Number(start.x_m), y_m: Number(start.y_m), heading_rad: numeric("pose-heading") };
+    if (!Object.values(pose).every(Number.isFinite)) return;
+    missionStarting = true;
+    releaseDrive();
+    setHardwareAvailability();
+    try {
+        if (!await control("navigation.stop")) return;
+        const deadline = performance.now() + 4000;
+        let resetCount = null;
+        let encoderResetCount = null;
+        while (performance.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 150));
+            const snapshot = await request("/api/state");
+            const t = snapshot.telemetry;
+            if (!(snapshot.telemetry_age_ms?.wheel_telemetry <= 1000) || !t) continue;
+            if (encoderResetCount !== null && Number(t.pose_reset_count) <= encoderResetCount) continue;
+            if (!t.encoder_healthy) {
+                const diagnostics = t.encoder_diagnostics;
+                if (encoderResetCount === null && t.left?.target_rpm === 0 && t.right?.target_rpm === 0 &&
+                    Math.abs(t.left?.actual_rpm) < .5 && Math.abs(t.right?.actual_rpm) < .5 &&
+                    diagnostics?.left_read?.ok && diagnostics?.right_read?.ok) {
+                    encoderResetCount = Number(t.pose_reset_count ?? 0);
+                    if (!await control("encoder.zero")) return;
+                }
+                continue;
+            }
+            if (resetCount === null) {
+                if (t.left?.target_rpm !== 0 || t.right?.target_rpm !== 0 ||
+                    !(Math.abs(t.left?.actual_rpm) < .5) || !(Math.abs(t.right?.actual_rpm) < .5)) continue;
+                resetCount = Number(t.pose_reset_count ?? 0);
+                if (!await control("odometry.set_pose", pose)) return;
+            } else if (Number(t.pose_reset_count) > resetCount && t.odometry_pose?.valid &&
+                Math.hypot(t.odometry_pose.x_m - pose.x_m, t.odometry_pose.y_m - pose.y_m) < .05 &&
+                Math.abs(Math.atan2(Math.sin(t.odometry_pose.heading_rad - pose.heading_rad),
+                    Math.cos(t.odometry_pose.heading_rad - pose.heading_rad))) < .05) {
+                state = snapshot;
+                $("pose-x").value = pose.x_m;
+                $("pose-y").value = pose.y_m;
+                toast("Posisi awal direset", "Pose dikonfirmasi perangkat. PREPARE MISSION sebelum ARM dan START.");
+                return;
+            }
+        }
+        toast("Reset belum dikonfirmasi", "Pastikan motor berhenti dan encoder sehat, lalu coba lagi.", "warning");
+    } catch (error) {
+        toast("Reset posisi gagal", error.message, "error");
+    } finally {
+        missionStarting = false;
+        setHardwareAvailability();
+    }
 };
 $("route-destination").onchange = () => {
     autoRouteSignature = "";
@@ -3134,7 +3354,7 @@ $("send-destination").onclick = async () => {
             }
         }
         if (!applied) {
-            toast("Start dibatalkan", "Pose awal belum dikonfirmasi oleh AS5600. Periksa encoder dan koneksi.", "error");
+            toast("Persiapan belum selesai", "ESP32 belum mengonfirmasi pose baru. Lihat status pembacaan dan perhitungan encoder di diagnostik.", "error");
             return;
         }
         if (!verified) {
@@ -3373,29 +3593,31 @@ window.addEventListener("keydown", (event) => {
         return;
     }
     if (
-        "wasdqe".includes(key) &&
-        state?.connection?.connected &&
-        state.mode === "hardware"
+        ["w", "a", "s", "d", "q", "e"].includes(key) &&
+        hardwareControlReady() &&
+        !event.ctrlKey && !event.altKey && !event.metaKey &&
+        !document.activeElement?.closest("input, textarea, select, [contenteditable]")
     ) {
-        held.add(key);
-        document
-            .querySelector(`[data-drive="${key}"]`)
-            ?.classList.add("active");
+        holdDrive(key, true);
         event.preventDefault();
     }
 });
 window.addEventListener("keyup", (event) =>
     holdDrive(event.key.toLowerCase(), false),
 );
-window.addEventListener("blur", () => {
-    if (!held.size) return;
-    held.clear();
-    document
-        .querySelectorAll("[data-drive]")
-        .forEach((button) => button.classList.remove("active"));
-    control("motor.manual", { linear_mps: 0, angular_radps: 0 });
+window.addEventListener("blur", releaseDrive);
+document.addEventListener("visibilitychange", () => {
+    if (document.hidden) releaseDrive();
 });
 setInterval(() => {
+    if (state) {
+        const stale = state.mode === "hardware" && !hardwareControlReady();
+        $("stale-warning").classList.toggle("visible", stale);
+        if (stale) {
+            releaseDrive();
+            setHardwareAvailability();
+        }
+    }
     if (!held.size) return;
     const [linear_mps, angular_radps] = commandFromKeys();
     control("motor.manual", { linear_mps, angular_radps, heartbeat: true });
@@ -3406,21 +3628,51 @@ setInterval(() => {
     });
 }, 1000);
 
+let stationSocket = null;
+let stationReconnectTimer = null;
+let socketReceivedAt = 0;
+
 function connectWebsocket() {
-    const socket = new WebSocket(`ws://${location.host}/ws`);
+    clearTimeout(stationReconnectTimer);
+    if (stationSocket) {
+        stationSocket.onclose = null;
+        stationSocket.onmessage = null;
+        stationSocket.onerror = null;
+        stationSocket.close();
+    }
+    stationReceivedAt = 0;
+    releaseDrive();
+    const socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+    stationSocket = socket;
+    socketReceivedAt = performance.now();
     socket.onmessage = (event) => {
+        if (socket !== stationSocket) return;
         state = JSON.parse(event.data);
-        if (
-            state.connection?.connected &&
-            state.connection.last_rx_age_ms != null
-        )
-            telemetryReceivedAt =
-                performance.now() - state.connection.last_rx_age_ms;
+        socketReceivedAt = performance.now();
+        recordStationReceipt();
+        if (!hardwareControlReady()) releaseDrive();
         render();
     };
-    socket.onclose = () => setTimeout(connectWebsocket, 1400);
+    socket.onclose = () => {
+        if (socket !== stationSocket) return;
+        stationSocket = null;
+        stationReceivedAt = 0;
+        releaseDrive();
+        if (state) setHardwareAvailability();
+        stationReconnectTimer = setTimeout(connectWebsocket, 1400);
+    };
     socket.onerror = () => socket.close();
 }
+
+function recoverStalledWebsocket() {
+    // A suspended tab or half-open connection may never emit onclose.
+    if (stationSocket && performance.now() - socketReceivedAt > 4000)
+        connectWebsocket();
+}
+setInterval(recoverStalledWebsocket, 1000);
+document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) recoverStalledWebsocket();
+});
 
 initWebgl();
 load()
@@ -3460,3 +3712,39 @@ load()
         $("boot-screen").classList.add("done");
         toast("Dashboard gagal dimuat", error.message, "error");
     });
+
+["show-node-labels", "show-coordinates", "show-edge-distances"].forEach((id) => {
+    $(id).onchange = () => { rebuildStatic3d(); rebuildGraph3d(); };
+});
+["show-planned-route", "show-odometry-trail", "show-uwb", "show-position-error"].forEach((id) => {
+    $(id).onchange = updatePoseOverlay;
+});
+$("pose-heading").onchange = scheduleAutoRoute;
+async function saveSimulationSettings() {
+    const settings=await request("/api/simulation/settings",{method:"POST",body:JSON.stringify({
+        speed_mps:numeric("simulation-speed"),time_scale:numeric("simulation-time-scale")})});
+    state.simulation={...state.simulation,...settings};
+    return settings;
+}
+$("simulation-speed").oninput=()=> { $("simulation-speed-value").textContent=`${numeric("simulation-speed").toFixed(2)} m/s`; };
+["simulation-speed","simulation-time-scale"].forEach(id=>{
+    $(id).onchange=async()=>{
+        try { await saveSimulationSettings(); autoRouteSignature=""; scheduleAutoRoute(); }
+        catch(error) { toast("Pengaturan simulasi gagal",error.message,"error"); }
+    };
+});
+$("reset-simulation").onclick=async()=>{
+    try {
+        await visualSimulation.startRequest;
+        await request("/api/simulation/reset",{method:"POST"});
+        state=await request("/api/state");
+        resetVisualSimulationToStart(); poseTrail.length=0;
+        autoRouteSignature=""; syncRobot(); scheduleAutoRoute(); setHardwareAvailability();
+    } catch(error) { toast("Reset simulasi gagal",error.message,"error"); }
+};
+$("save-navigation-scene").onclick = async () => {
+    try {
+        const result = await request("/api/navigation/scene", {method:"POST"});
+        toast("Map snapshot saved", result.message);
+    } catch (error) { toast("Map snapshot failed",error.message,"error"); }
+};
