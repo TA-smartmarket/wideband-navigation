@@ -15,6 +15,9 @@
 #include <WiFiClient.h>
 
 #include "app_config.hpp"
+#if NAVIGATION_MQTT_USE_TLS
+#include <WiFiClientSecure.h>
+#endif
 #include "navigation/position_provider.hpp"
 #include "navigation/remote_position_provider.hpp"
 
@@ -64,8 +67,13 @@ private:
     char topic_[96]{};
     nav::RemotePositionProvider parser_;
     bool wifi_connected_{false};
+    uint32_t last_attempt_ms_{0};
     void* client_ = nullptr;   // PubSubClient* (opaque here to keep the header light)
+#if NAVIGATION_MQTT_USE_TLS
+    WiFiClientSecure transport_{};
+#else
     WiFiClient transport_{};
+#endif
 };
 
 }  // namespace firmware

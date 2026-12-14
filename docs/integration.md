@@ -115,6 +115,24 @@ whole document into the same `measurementFromJson` parser used by the UART
 providers.  Only the transport glue differs; parsing, validation, planning and
 control are unchanged.
 
+**Clocks.** `timestamp_ms` from the server is the server's own uptime. The
+trolley never compares it with its own clock directly: `nav::RemoteClock`
+translates it on arrival (smallest recent `arrival - stamp` = offset), so no
+device needs the same time as the server. Samples that were held up in a
+stalled connection still come out old and are rejected, duplicates are dropped,
+and a server reboot is detected. NTP is only needed for the TLS certificate date.
+
+**Online broker.** Use host `103-155-224-184.sslip.io` (the certificate is for
+the name, not the IP), port 8883, `NAVIGATION_MQTT_USE_TLS 1`, the broker login,
+and `NAVIGATION_POSITION_TRANSPORT 2` in `local_secrets.hpp`. The broker does
+not ask for a client certificate.
+
+**Map orientation.** The UWB room is 6 x 9 m while `config/map.json` is
+9 x 6 m. Set `NAVIGATION_UWB_ROTATION_DEG` to 90 or 270 so both maps describe
+the same corner, and verify it with the motors off: hold the tag at graph node 1
+(`masuk`, 0.9 / 1.2 m) and compare `uwb_position` in the telemetry. With the
+default 0, positions are passed through unchanged.
+
 Adding a transport means implementing one class:
 
 ```cpp
