@@ -76,6 +76,20 @@
 #define NAVIGATION_MQTT_TOPIC "uwb/home/navigation/position"
 #endif
 
+/// How the UWB room frame is turned to match config/map.json, counter-clockwise
+/// in degrees (0, 90, 180 or 270), and the UWB room size in metres (see
+/// GET /api/v1/navigation/map).  The size is only used when the rotation is not
+/// 0.  Measure this on site: stand in a known corner and compare both maps.
+#ifndef NAVIGATION_UWB_ROTATION_DEG
+#define NAVIGATION_UWB_ROTATION_DEG 0
+#endif
+#ifndef NAVIGATION_UWB_ROOM_WIDTH_M
+#define NAVIGATION_UWB_ROOM_WIDTH_M 6.0f
+#endif
+#ifndef NAVIGATION_UWB_ROOM_DEPTH_M
+#define NAVIGATION_UWB_ROOM_DEPTH_M 9.0f
+#endif
+
 /// Publish existing NDJSON telemetry to a local MQTT broker.
 #ifndef NAVIGATION_ENABLE_MQTT_TELEMETRY
 #define NAVIGATION_ENABLE_MQTT_TELEMETRY 0

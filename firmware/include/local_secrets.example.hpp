@@ -9,6 +9,13 @@
 #define NAVIGATION_MQTT_PORT 1883
 #define NAVIGATION_MQTT_USE_TLS 0
 #define NAVIGATION_ENABLE_MQTT_TELEMETRY 1
+// Position from the UWB server: 0 = UART, 1 = HTTP pull, 2 = MQTT push.
+// Online server: host "103-155-224-184.sslip.io" (the name, not the IP), port
+// 8883, TLS 1, transport 2, plus the broker login below.
+#define NAVIGATION_POSITION_TRANSPORT 0
+// Turn the UWB room (6 x 9 m) onto config/map.json (9 x 6 m): 90 or 270,
+// depending on how the anchors were placed. Check on site before driving.
+#define NAVIGATION_UWB_ROTATION_DEG 0
 // Enables only motor.manual, navigation.stop, estop and estop.reset from the
 // trolley MQTT command topic. Use only on a protected laboratory LAN.
 #define NAVIGATION_ENABLE_MQTT_CONTROL 0

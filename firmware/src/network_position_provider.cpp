@@ -1,8 +1,11 @@
 #include "network_position_provider.hpp"
+#include "navigation/logging.hpp"
+#include "navigation/time_utils.hpp"
 #include "wifi_setup.hpp"
 
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <new>
 
 #include <HTTPClient.h>
@@ -10,6 +13,9 @@
 
 #if NAVIGATION_POSITION_TRANSPORT == 2
 #include <PubSubClient.h>
+#if NAVIGATION_MQTT_USE_TLS
+#include "mqtt_root_ca.hpp"
+#endif
 #endif
 
 namespace firmware {
@@ -18,6 +24,13 @@ namespace {
 
 constexpr uint32_t kHttpPollIntervalMs = 100;   // 10 Hz pull target
 constexpr uint32_t kWiFiConnectTimeoutMs = 8000;
+constexpr uint32_t kMqttReconnectIntervalMs = 5000;
+constexpr nav::FrameTransform kUwbFrame{NAVIGATION_UWB_ROTATION_DEG,
+                                        NAVIGATION_UWB_ROOM_WIDTH_M,
+                                        NAVIGATION_UWB_ROOM_DEPTH_M};
+static_assert(NAVIGATION_UWB_ROTATION_DEG == 0 || NAVIGATION_UWB_ROTATION_DEG == 90 ||
+              NAVIGATION_UWB_ROTATION_DEG == 180 || NAVIGATION_UWB_ROTATION_DEG == 270,
+              "NAVIGATION_UWB_ROTATION_DEG must be 0, 90, 180 or 270");
 
 }  // namespace
 
@@ -29,6 +42,7 @@ HttpPositionProvider::HttpPositionProvider(const char* server_url,
                                            const char* expected_trolley_id)
     : parser_(expected_trolley_id) {
     nav::copyBounded(server_url_, sizeof(server_url_), server_url);
+    parser_.setFrameTransform(kUwbFrame);
 }
 
 bool HttpPositionProvider::ensureWifi() {
@@ -89,7 +103,7 @@ bool HttpPositionProvider::poll(nav::PositionMeasurement& out, uint64_t now_ms) 
     if (!fetchOnce()) {
         return false;
     }
-    return parser_.poll(out, now_ms);
+    return parser_.poll(out, nav::monotonicMillis());  // the request took time
 }
 
 // ---------------------------------------------------------------------------
@@ -120,6 +134,13 @@ MqttPositionProvider::MqttPositionProvider(const char* host, uint16_t port,
     nav::copyBounded(host_, sizeof(host_), host);
     port_ = port;
     nav::copyBounded(topic_, sizeof(topic_), topic);
+    parser_.setFrameTransform(kUwbFrame);
+#if NAVIGATION_MQTT_USE_TLS
+    transport_.setCACert(kMqttRootCa);
+    transport_.setHandshakeTimeout(5);  // seconds
+    // Only the certificate check needs the date; samples use RemoteClock.
+    configTime(0, 0, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
+#endif
     auto* client = new (std::nothrow) PubSubClient(transport_);
     if (client != nullptr) {
         client->setCallback(mqttMessageCallback);
@@ -160,15 +181,36 @@ bool MqttPositionProvider::ensureWifi() {
 
 void MqttPositionProvider::ensureConnected() {
     auto* client = static_cast<PubSubClient*>(client_);
-    if (client == nullptr || !ensureWifi()) {
+    if (client == nullptr || client->connected()) {
         return;
     }
-    if (client->connected()) {
+    // Without this pause a refused login would be retried on every 20 ms poll.
+    const uint32_t now = millis();
+    if (last_attempt_ms_ != 0 && now - last_attempt_ms_ < kMqttReconnectIntervalMs) {
         return;
     }
+    last_attempt_ms_ = now;
+    if (!ensureWifi()) {
+        return;
+    }
+#if NAVIGATION_MQTT_USE_TLS
+    if (std::time(nullptr) < 1700000000) {
+        NAV_LOG_WARN("POS", "waiting for NTP time before the TLS handshake");
+        return;
+    }
+#endif
     client->setServer(host_, port_);
-    if (client->connect(TROLLEY_ID)) {
-        client->subscribe(topic_, 0);
+    char client_id[48] = {};
+    std::snprintf(client_id, sizeof(client_id), "%s-position", TROLLEY_ID);
+    const bool login = NAVIGATION_MQTT_USERNAME[0] != '\0';
+    const bool connected = login
+        ? client->connect(client_id, NAVIGATION_MQTT_USERNAME, NAVIGATION_MQTT_PASSWORD)
+        : client->connect(client_id);
+    if (connected && client->subscribe(topic_, 0)) {
+        NAV_LOG_INFO("POS", "subscribed to '%s'", topic_);
+    } else {
+        // state 4/5 = broker refused the login, -2 = no TCP/TLS connection
+        NAV_LOG_WARN("POS", "position broker connect failed, state %d", client->state());
     }
 }
 
@@ -185,7 +227,8 @@ bool MqttPositionProvider::poll(nav::PositionMeasurement& out, uint64_t now_ms) 
     if (client->connected()) {
         client->loop();  // dispatch any queued callback(s)
     }
-    return parser_.poll(out, now_ms);
+    (void)now_ms;
+    return parser_.poll(out, nav::monotonicMillis());  // connecting may have waited
 }
 
 #endif  // NAVIGATION_POSITION_TRANSPORT == 2
